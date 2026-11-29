@@ -8,6 +8,8 @@ use App\Exceptions\BusinessRuleException;
 use App\Models\Account;
 use App\Models\Company;
 use App\Models\Expense;
+use App\Models\GoodsHead;
+use App\Models\GoodsItem;
 use App\Models\Payment;
 use App\Models\SupplierPayment;
 use App\Models\Tax;
@@ -31,7 +33,7 @@ class PaymentService
     use ChecksDocuments;
 
     private const PAYMENT_FIELDS = [
-        'company_id', 'department_id', 'method', 'account_id', 'supplier_id', 'on_credit', 'amount', 'date',
+        'company_id', 'department_id', 'method', 'account_id', 'supplier_id', 'goods_head_id', 'goods_item_id', 'on_credit', 'amount', 'date',
         'reference', 'received_by', 'item_description', 'quantity', 'unit_price', 'receipt_path', 'notes',
     ];
 
@@ -223,9 +225,9 @@ class PaymentService
         if (array_key_exists('receipt_path', $fields) && blank($fields['receipt_path'])) {
             unset($fields['receipt_path']); // keep the existing receipt
         }
-        foreach (['quantity', 'unit_price'] as $f) {
+        foreach (['quantity', 'unit_price', 'goods_head_id', 'goods_item_id'] as $f) {
             if (array_key_exists($f, $fields) && ! is_numeric($fields[$f])) {
-                $fields[$f] = null; // blank: no quantity / price
+                $fields[$f] = null; // blank: no quantity / price / head / item
             }
         }
         $payment->fill($fields);
@@ -245,6 +247,7 @@ class PaymentService
             $payment->quantity = null;
             $payment->unit_price = null;
         }
+        $this->prepareGoods($payment, $method);
 
         $keep = $payment->getOriginal('account_id');
         $account = $payment->account_id ? Account::find($payment->account_id) : null;
@@ -284,6 +287,41 @@ class PaymentService
         $this->prepareTaxes($payment, $data, $method === PaymentMethod::BankTransfer || ($method === PaymentMethod::Goods && ! $payment->on_credit));
 
         return $payment;
+    }
+
+    /**
+     * Goods: the head and item, checked. An item must belong to the head (a missing head is taken
+     * from the item); a turned-off one only if the payment already had it. Other payments have none.
+     */
+    private function prepareGoods(Payment $payment, PaymentMethod $method): void
+    {
+        if ($method !== PaymentMethod::Goods) {
+            $payment->goods_head_id = null;
+            $payment->goods_item_id = null;
+
+            return;
+        }
+
+        $item = $payment->goods_item_id ? GoodsItem::find($payment->goods_item_id) : null;
+        if ($payment->goods_item_id && ! $item) {
+            throw new BusinessRuleException('That item no longer exists.', 'goods_item_id');
+        }
+        if ($item && ! $payment->goods_head_id) {
+            $payment->goods_head_id = $item->goods_head_id;
+        }
+        $head = $payment->goods_head_id ? GoodsHead::find($payment->goods_head_id) : null;
+        if ($payment->goods_head_id && ! $head) {
+            throw new BusinessRuleException('That head no longer exists.', 'goods_head_id');
+        }
+        if ($item && (int) $item->goods_head_id !== (int) $head->id) {
+            throw new BusinessRuleException("{$item->name} is not an item of {$head->name}.", 'goods_item_id');
+        }
+        if ($head && ! $head->is_active && (int) $payment->getOriginal('goods_head_id') !== $head->id) {
+            throw new BusinessRuleException("{$head->name} is turned off.", 'goods_head_id');
+        }
+        if ($item && ! $item->is_active && (int) $payment->getOriginal('goods_item_id') !== $item->id) {
+            throw new BusinessRuleException("{$item->name} is turned off.", 'goods_item_id');
+        }
     }
 
     /** An agent's bank transfer from their own bank account, for the company they choose. */

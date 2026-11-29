@@ -113,6 +113,35 @@ class Options
             ->map(fn ($c) => ['value' => $c->id, 'label' => $c->name])->all();
     }
 
+    public static function goodsHeads(?int $include = null): array
+    {
+        return \App\Models\GoodsHead::query()
+            ->where(fn ($q) => $q->where('is_active', true)->when($include, fn ($q) => $q->orWhere('id', $include)))
+            ->orderBy('name')->get(['id', 'name'])
+            ->map(fn ($h) => ['value' => $h->id, 'label' => $h->name])->all();
+    }
+
+    /** One head's items, with their unit as the hint. */
+    public static function goodsItems(?int $headId, ?int $include = null): array
+    {
+        if (! $headId) {
+            return [];
+        }
+
+        return \App\Models\GoodsItem::query()->with('unit')->where('goods_head_id', $headId)
+            ->where(fn ($q) => $q->where('is_active', true)->when($include, fn ($q) => $q->orWhere('id', $include)))
+            ->orderBy('name')->get()
+            ->map(fn ($i) => ['value' => $i->id, 'label' => $i->name, 'hint' => $i->unit?->name])->all();
+    }
+
+    public static function units(?int $include = null): array
+    {
+        return \App\Models\Unit::query()
+            ->where(fn ($q) => $q->where('is_active', true)->when($include, fn ($q) => $q->orWhere('id', $include)))
+            ->orderBy('name')->get(['id', 'name'])
+            ->map(fn ($u) => ['value' => $u->id, 'label' => $u->name])->all();
+    }
+
     /** Enum cases as select options. */
     public static function enum(string $enum): array
     {

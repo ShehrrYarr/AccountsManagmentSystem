@@ -27,7 +27,8 @@ use Illuminate\Support\Str;
  *   Goods, paid now   : Dr Department / Cr Supplier,  Dr Supplier / Cr Company bank   (supplier ledger shows both)
  *   Goods, on credit  : Dr Department / Cr Supplier
  *
- * item_description is the payment's description (for goods: what was bought).
+ * item_description is the payment's description (for goods: notes on what was bought).
+ * Goods may name a head (Wheat products) and one of its items (Atta, counted in KG).
  *
  * Taxes (HasTaxes): a bank transfer, or goods paid from a bank, may carry taxes paid from the same
  * bank on top of the amount (the company's cost):  Dr Tax / Cr Company bank (or Cr Agent).
@@ -37,7 +38,7 @@ class Payment extends Model implements PostsToLedger
     use Auditable, HasTaxes, HasTransactions, SoftDeletes;
 
     protected $fillable = [
-        'company_id', 'department_id', 'method', 'account_id', 'supplier_id', 'on_credit', 'amount', 'date',
+        'company_id', 'department_id', 'method', 'account_id', 'supplier_id', 'goods_head_id', 'goods_item_id', 'on_credit', 'amount', 'date',
         'reference', 'received_by', 'item_description', 'quantity', 'unit_price', 'receipt_path', 'notes', 'created_by',
     ];
 
@@ -71,6 +72,26 @@ class Payment extends Model implements PostsToLedger
     public function supplier(): BelongsTo
     {
         return $this->belongsTo(Supplier::class);
+    }
+
+    public function goodsHead(): BelongsTo
+    {
+        return $this->belongsTo(GoodsHead::class);
+    }
+
+    public function goodsItem(): BelongsTo
+    {
+        return $this->belongsTo(GoodsItem::class);
+    }
+
+    /** "Wheat products › Atta", "Wheat products", or null. */
+    public function goodsLabel(): ?string
+    {
+        if (! $this->goods_head_id) {
+            return null;
+        }
+
+        return $this->goodsHead?->name.($this->goods_item_id ? ' › '.$this->goodsItem?->name : '');
     }
 
     public function creator(): BelongsTo
@@ -107,15 +128,27 @@ class Payment extends Model implements PostsToLedger
         return (bool) $this->account?->isAgentAccount();
     }
 
-    /** Goods: "10 × Rs. 1,200.00" (2.5 shows as 2.5), or null when no quantity and price were given. */
-    public static function quantityLine(mixed $quantity, mixed $unitPrice): ?string
+    /** Goods: "10 KG × Rs. 1,200.00" (2.5 shows as 2.5), or null when no quantity and price were given. */
+    public static function quantityLine(mixed $quantity, mixed $unitPrice, ?string $unit = null): ?string
     {
         if (! is_numeric($quantity) || ! is_numeric($unitPrice)) {
             return null;
         }
+
+        return self::quantity($quantity, $unit).' × '.money($unitPrice);
+    }
+
+    /** "1,250.5 KG": a quantity without trailing zeros, with its unit. */
+    public static function quantity(mixed $quantity, ?string $unit = null): string
+    {
         $qty = rtrim(rtrim(number_format((float) $quantity, 3, '.', ','), '0'), '.');
 
-        return $qty.' × '.money($unitPrice);
+        return trim($qty.' '.$unit);
+    }
+
+    public function unitName(): ?string
+    {
+        return $this->goods_item_id ? $this->goodsItem?->unit?->name : null;
     }
 
     /** One line a person can read in any ledger, e.g. "Bank transfer to Health Dept from HBL — ref IBFT-55". */
@@ -130,8 +163,8 @@ class Payment extends Model implements PostsToLedger
                 ? "Bank transfer to {$dept} by {$this->account->holderName()} from {$this->account->shortLabel()}{$ref}"
                 : "Bank transfer to {$dept} from {$this->account?->shortLabel()}{$ref}",
             PaymentMethod::Goods => "Goods for {$dept} from {$this->supplier?->name}"
-                .($this->item_description ? ': '.Str::limit($this->item_description, 80) : '')
-                .(($qty = self::quantityLine($this->quantity, $this->unit_price)) ? " ({$qty})" : '')
+                .(($what = collect([$this->goodsLabel(), $this->item_description ? Str::limit($this->item_description, 80) : null])->filter()->implode(' — ')) ? ': '.$what : '')
+                .(($qty = self::quantityLine($this->quantity, $this->unit_price, $this->unitName())) ? " ({$qty})" : '')
                 .($this->on_credit ? ' (on credit)' : " (paid from {$this->account?->shortLabel()})").$ref,
         };
     }

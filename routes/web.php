@@ -98,6 +98,8 @@ Route::middleware(['auth', 'active'])->group(function () {
         // Setup
         Route::view('/opening-balances', 'ams.opening-balances.index')->name('opening-balances.index');
         Route::view('/expense-categories', 'ams.expense-categories.index')->name('expense-categories.index');
+        Route::view('/goods-heads', 'ams.goods-heads.index')->name('goods-heads.index');
+        Route::get('/goods-heads/{goodsHead}', fn (\App\Models\GoodsHead $goodsHead) => view('ams.goods-heads.show', ['head' => $goodsHead]))->name('goods-heads.show');
         Route::view('/users', 'ams.users.index')->name('users.index');
         Route::view('/audit-log', 'ams.audit.index')->name('audit.index');
 

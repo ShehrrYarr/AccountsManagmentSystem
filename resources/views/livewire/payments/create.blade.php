@@ -11,8 +11,8 @@
  * As a page (batch entry): <livewire:payments.create :as-page="true" />  (route payments.create,
  *     prefilled from ?company=1&department=2&method=goods). The white "payment details" card
  *     (date, type, company, bank / supplier, department) stays filled; the light-blue card
- *     (amount, description, reference, received by, receipt, notes) clears after each
- *     "Add to table". "Save all" saves the table together, all-or-nothing, and stays here.
+ *     (goods item, amount, description, reference, received by, receipt, notes) clears after each
+ *     "Add to table" (the goods head stays for the next item). "Save all" saves the table together, all-or-nothing, and stays here.
  *     The unsaved form and table are kept in the browser (KeepsDraft) and come back after a reload.
  */
 
@@ -24,6 +24,8 @@ use App\Livewire\Concerns\KeepsDraft;
 use App\Models\Account;
 use App\Models\Company;
 use App\Models\Department;
+use App\Models\GoodsHead;
+use App\Models\GoodsItem;
 use App\Models\Payment;
 use App\Models\Supplier;
 use App\Services\Balances;
@@ -53,7 +55,10 @@ state([
     'supplier_id' => null,
     'on_credit' => '0',
     'department_id' => null,
-    // Item details (cleared after each "Add to table"). Quantity × price: goods only, fills in the amount.
+    // Item details (cleared after each "Add to table", except the head). Goods only: head › item
+    // (picking an item fills in its last price), quantity × price fills in the amount.
+    'goods_head_id' => null,
+    'goods_item_id' => null,
     'quantity' => '',
     'unit_price' => '',
     'amount' => '',
@@ -68,6 +73,11 @@ state([
     'addingDepartment' => false,
     'newSupplier' => '',
     'addingSupplier' => false,
+    'newHead' => '',
+    'addingHead' => false,
+    'newItem' => '',
+    'newItemUnit' => null,
+    'addingItem' => false,
 
     // Page (batch) mode.
     'rows' => [],
@@ -81,7 +91,7 @@ state([
 
 $isAdmin = computed(fn () => (bool) auth()->user()?->isAdmin());
 
-rules(fn () => PaymentRules::rules($this->only(PaymentRules::BATCH_FIELDS), ! $this->isAdmin))
+rules(fn () => PaymentRules::rules($this->only([...PaymentRules::BATCH_FIELDS, 'goods_head_id']), ! $this->isAdmin))
     ->messages(PaymentRules::messages())->attributes(PaymentRules::attributes());
 
 // What the company owes or is owed: agents see what they hold of each company.
@@ -105,6 +115,11 @@ $accountOptions = computed(fn () => match (true) {
     default => [],
 });
 $cashAccount = computed(fn () => Account::adminCash());
+$headOptions = computed(fn () => Options::goodsHeads($this->goods_head_id ? (int) $this->goods_head_id : null));
+$itemOptions = computed(fn () => Options::goodsItems($this->goods_head_id ? (int) $this->goods_head_id : null, $this->goods_item_id ? (int) $this->goods_item_id : null));
+$unitOptions = computed(fn () => Options::units());
+// The chosen item's unit (KG), shown with the quantity and price.
+$itemUnit = computed(fn () => $this->goods_item_id ? GoodsItem::with('unit')->find($this->goods_item_id)?->unit?->name : null);
 
 // The department's balance with this company (or with no company, for cash) before this payment
 // and the other payments in the table.
@@ -158,6 +173,8 @@ $lookups = computed(function () {
         'departments' => Department::whereIn('id', $rows->pluck('department_id'))->pluck('name', 'id'),
         'suppliers' => Supplier::whereIn('id', $rows->pluck('supplier_id')->filter())->pluck('name', 'id'),
         'taxes' => \App\Models\Tax::whereIn('id', $rows->pluck('taxes')->flatten(1)->pluck('tax_id')->filter())->pluck('name', 'id'),
+        'heads' => GoodsHead::whereIn('id', $rows->pluck('goods_head_id')->filter())->pluck('name', 'id'),
+        'items' => GoodsItem::with('unit')->whereIn('id', $rows->pluck('goods_item_id')->filter())->get()->keyBy('id'),
     ];
 });
 
@@ -189,7 +206,8 @@ $updatedMethod = function () {
         $this->fill(['company_id' => null, 'account_id' => null]);
     }
     if ($this->method !== 'goods') {
-        $this->fill(['supplier_id' => null, 'on_credit' => '0', 'quantity' => '', 'unit_price' => '']);
+        $this->fill(['supplier_id' => null, 'on_credit' => '0', 'quantity' => '', 'unit_price' => '', 'goods_head_id' => null, 'goods_item_id' => null,
+            'addingHead' => false, 'addingItem' => false]);
     }
     if (! $this->taxable()) {
         $this->taxes = [];
@@ -206,6 +224,30 @@ $updatedOnCredit = function () {
     $this->pickAccount();
 };
 
+// A different head: its items only.
+$updatedGoodsHeadId = function () {
+    $this->goods_head_id = $this->goods_head_id ? (int) $this->goods_head_id : null;
+    unset($this->itemOptions);
+    if ($this->goods_item_id && ! collect($this->itemOptions)->contains('value', (int) $this->goods_item_id)) {
+        $this->goods_item_id = null;
+    }
+    $this->fill(['addingItem' => false, 'newItem' => '']);
+    unset($this->itemOptions, $this->itemUnit);
+};
+
+// Picking an item fills in the price paid for it last time (and the amount, when the quantity is there).
+$updatedGoodsItemId = function () {
+    $this->goods_item_id = $this->goods_item_id ? (int) $this->goods_item_id : null;
+    unset($this->itemUnit);
+    $price = $this->goods_item_id ? GoodsItem::find($this->goods_item_id)?->lastPrice() : null;
+    if ($price !== null) {
+        $this->unit_price = $price;
+        if (is_numeric($this->quantity)) {
+            $this->amount = Money::of(round((float) $this->quantity * (float) $price, 2));
+        }
+    }
+};
+
 /** Taxes go with money leaving a bank: bank transfers (agents' too) and goods paid from a bank. */
 $taxable = fn () => ! $this->isAdmin || $this->method === 'bank_transfer' || ($this->method === 'goods' && $this->on_credit !== '1');
 
@@ -213,13 +255,14 @@ $resetForm = function () {
     $this->fill([
         'date' => now()->toDateString(), 'method' => $this->isAdmin ? 'cash' : 'bank_transfer', 'company_id' => null, 'account_id' => null,
         'supplier_id' => null, 'on_credit' => '0', 'department_id' => null,
+        'goods_head_id' => null, 'goods_item_id' => null, 'newHead' => '', 'addingHead' => false, 'newItem' => '', 'newItemUnit' => null, 'addingItem' => false,
         'quantity' => '', 'unit_price' => '', 'taxes' => [], 'addingTax' => false, 'newTax' => '', 'amount' => '', 'item_description' => '', 'reference' => '', 'received_by' => '', 'receipt' => null, 'notes' => '',
         'existingReceipt' => false, 'newDepartment' => '', 'addingDepartment' => false, 'newSupplier' => '', 'addingSupplier' => false,
         'editingRow' => null, 'rowReceiptPath' => null, 'rowReceiptName' => null, 'heldBatch' => null, 'changeReason' => '',
     ]);
     $this->paymentId = null;
     $this->resetErrorBag();
-    unset($this->accountOptions, $this->position, $this->agentHolds, $this->supplierOwed);
+    unset($this->accountOptions, $this->position, $this->agentHolds, $this->supplierOwed, $this->headOptions, $this->itemOptions, $this->itemUnit);
 };
 
 $startNew = function (?int $companyId = null, ?int $departmentId = null, ?string $method = null) {
@@ -272,12 +315,13 @@ on(['payment-edit' => function (int $id) {
         'date' => $p->date->toDateString(), 'method' => $p->method->value, 'company_id' => $p->company_id,
         'account_id' => $p->account_id, 'supplier_id' => $p->supplier_id, 'on_credit' => $p->on_credit ? '1' : '0',
         'department_id' => $p->department_id, 'amount' => $p->amount, 'item_description' => $p->item_description ?? '',
+        'goods_head_id' => $p->goods_head_id, 'goods_item_id' => $p->goods_item_id,
         'quantity' => $p->quantity === null ? '' : rtrim(rtrim((string) $p->quantity, '0'), '.'), 'unit_price' => $p->unit_price ?? '',
         'reference' => $p->reference ?? '', 'received_by' => $p->received_by ?? '', 'notes' => $p->notes ?? '',
         'existingReceipt' => (bool) $p->receipt_path,
         'taxes' => $this->taxRowsOf($p),
     ]);
-    unset($this->accountOptions);
+    unset($this->accountOptions, $this->headOptions, $this->itemOptions, $this->itemUnit);
     $this->showModal('paymentModal');
 }]);
 
@@ -296,6 +340,31 @@ $addSupplier = function () {
     $this->supplier_id = Supplier::create(['name' => trim($this->newSupplier), 'is_active' => true])->id;
     unset($this->supplierOptions);
     $this->fill(['newSupplier' => '', 'addingSupplier' => false]);
+};
+
+// Only the admin adds goods heads and items (an item goes under the chosen head, with its unit).
+$addHead = function () {
+    abort_unless($this->isAdmin, 403);
+    $this->validate(['newHead' => ['required', 'string', 'max:255', 'unique:goods_heads,name']], [], ['newHead' => 'head name']);
+    $this->goods_head_id = GoodsHead::create(['name' => trim($this->newHead), 'is_active' => true])->id;
+    $this->fill(['newHead' => '', 'addingHead' => false, 'goods_item_id' => null]);
+    unset($this->headOptions, $this->itemOptions, $this->itemUnit);
+};
+
+$addItem = function () {
+    abort_unless($this->isAdmin, 403);
+    if (! $this->goods_head_id) {
+        $this->addError('newItem', 'Pick the head first.');
+
+        return;
+    }
+    $this->validate([
+        'newItem' => ['required', 'string', 'max:255', \Illuminate\Validation\Rule::unique('goods_items', 'name')->where('goods_head_id', $this->goods_head_id)],
+        'newItemUnit' => ['required', 'integer', 'exists:units,id'],
+    ], ['newItem.unique' => 'This head already has that item.', 'newItemUnit.required' => 'Choose the unit.'], ['newItem' => 'item name', 'newItemUnit' => 'unit']);
+    $this->goods_item_id = GoodsItem::create(['goods_head_id' => $this->goods_head_id, 'unit_id' => $this->newItemUnit, 'name' => trim($this->newItem), 'is_active' => true])->id;
+    $this->fill(['newItem' => '', 'newItemUnit' => null, 'addingItem' => false]);
+    unset($this->itemOptions, $this->itemUnit);
 };
 
 /** The form's values as a payment (without the receipt). */
@@ -367,6 +436,8 @@ $addRow = function () {
         'company_id' => $checked->company_id ? (int) $checked->company_id : null,
         'account_id' => $checked->account_id ? (int) $checked->account_id : null,
         'supplier_id' => $checked->supplier_id ? (int) $checked->supplier_id : null,
+        'goods_head_id' => $checked->goods_head_id ? (int) $checked->goods_head_id : null,
+        'goods_item_id' => $checked->goods_item_id ? (int) $checked->goods_item_id : null,
         'on_credit' => $checked->on_credit ? '1' : '0',
         'department_id' => (int) $data['department_id'],
         'amount' => Money::of($data['amount']),
@@ -388,13 +459,15 @@ $addRow = function () {
     unset($this->lookups, $this->total);
 };
 
-/** Clear only the item fields (the light-blue card). */
+/** Clear only the item fields (the light-blue card); the goods head stays for the next item. */
 $clearItemFields = function () {
     $this->fill([
+        'goods_item_id' => null, 'addingItem' => false, 'newItem' => '', 'newItemUnit' => null, 'addingHead' => false, 'newHead' => '',
         'quantity' => '', 'unit_price' => '', 'taxes' => [], 'addingTax' => false, 'newTax' => '', 'amount' => '', 'item_description' => '', 'reference' => '', 'received_by' => '', 'receipt' => null, 'notes' => '',
         'editingRow' => null, 'rowReceiptPath' => null, 'rowReceiptName' => null,
     ]);
     $this->resetErrorBag();
+    unset($this->itemOptions, $this->itemUnit);
 };
 
 /** Leave row-edit mode: restore the payment details held when the edit started, clear the item fields. */
@@ -419,7 +492,7 @@ $editRow = function (int $i) {
     $this->clearItemFields();
     $this->fill(Arr::only($row, [...PaymentRules::BATCH_FIELDS, ...PaymentRules::ITEM_FIELDS]));
     $this->fill(['editingRow' => $i, 'rowReceiptPath' => $row['receipt_path'], 'rowReceiptName' => $row['receipt_name']]);
-    unset($this->accountOptions, $this->position, $this->agentHolds, $this->supplierOwed);
+    unset($this->accountOptions, $this->position, $this->agentHolds, $this->supplierOwed, $this->headOptions, $this->itemOptions, $this->itemUnit);
 };
 
 $cancelEdit = function () {
@@ -531,6 +604,8 @@ $restoreDraft = function (array $draft) {
         ];
     };
     $item = fn (array $d) => [
+        'goods_head_id' => $this->draftId($d['goods_head_id'] ?? null),
+        'goods_item_id' => $this->draftId($d['goods_item_id'] ?? null),
         'quantity' => $this->draftAmount($d['quantity'] ?? null),
         'taxes' => $this->cleanTaxRows($d['taxes'] ?? []),
         'unit_price' => $this->draftAmount($d['unit_price'] ?? null),
@@ -574,7 +649,7 @@ $restoreDraft = function (array $draft) {
     }
     $this->resetErrorBag();
     unset($this->accountOptions, $this->companyOptions, $this->departmentOptions, $this->supplierOptions,
-        $this->position, $this->agentHolds, $this->supplierOwed, $this->lookups, $this->total);
+        $this->headOptions, $this->itemOptions, $this->itemUnit, $this->position, $this->agentHolds, $this->supplierOwed, $this->lookups, $this->total);
 
     return ['restored' => true];
 };
@@ -734,15 +809,67 @@ $discardDraft = function () {
 
 @php(ob_start())
     @if ($method === 'goods')
-        {{-- 5a. Goods: quantity × price fills in the amount (which can still be changed, e.g. a discount) --}}
+        {{-- 5a. Goods: head › item (optional; the item's last price fills in the price) --}}
+        <div class="{{ $asPage ? 'col-xl-3 col-lg-4 col-sm-6' : 'col-md-6' }}">
+            <label class="{{ $label }} d-flex justify-content-between">
+                <span>Head</span>
+                @if ($this->isAdmin)
+                    <a href="#" class="fs-11 fw-normal" wire:click.prevent="$toggle('addingHead')">{{ $addingHead ? 'Cancel' : '+ New head' }}</a>
+                @endif
+            </label>
+            @if ($addingHead)
+                <div class="input-group input-group-sm has-validation">
+                    <input type="text" class="form-control @error('newHead') is-invalid @enderror" wire:model="newHead" placeholder="e.g. Wheat products" wire:keydown.enter.prevent="addHead">
+                    <button type="button" class="btn btn-primary" wire:click="addHead">Add</button>
+                    @error('newHead') <div class="invalid-feedback">{{ $message }}</div> @enderror
+                </div>
+            @else
+                <x-searchable-select wire:model.live="goods_head_id" :options="$this->headOptions" placeholder="{{ count($this->headOptions) ? 'Select head' : 'No heads yet' }}" size="sm" :invalid="$errors->has('goods_head_id')" />
+                @error('goods_head_id') <div class="invalid-feedback d-block">{{ $message }}</div> @enderror
+            @endif
+        </div>
+        <div class="{{ $asPage ? 'col-xl-3 col-lg-4 col-sm-6' : 'col-md-6' }}">
+            <label class="{{ $label }} d-flex justify-content-between">
+                <span>Item</span>
+                @if ($this->isAdmin && $goods_head_id)
+                    <a href="#" class="fs-11 fw-normal" wire:click.prevent="$toggle('addingItem')">{{ $addingItem ? 'Cancel' : '+ New item' }}</a>
+                @endif
+            </label>
+            @if ($addingItem)
+                <div class="input-group input-group-sm has-validation">
+                    <input type="text" class="form-control @error('newItem') is-invalid @enderror" wire:model="newItem" placeholder="e.g. Atta" wire:keydown.enter.prevent="addItem">
+                    <select class="form-select @error('newItemUnit') is-invalid @enderror" wire:model="newItemUnit" aria-label="Unit" style="max-width: 7rem">
+                        <option value="">Unit</option>
+                        @foreach ($this->unitOptions as $u)
+                            <option value="{{ $u['value'] }}">{{ $u['label'] }}</option>
+                        @endforeach
+                    </select>
+                    <button type="button" class="btn btn-primary" wire:click="addItem">Add</button>
+                    @error('newItem') <div class="invalid-feedback">{{ $message }}</div> @enderror
+                    @error('newItemUnit') <div class="invalid-feedback">{{ $message }}</div> @enderror
+                </div>
+                @unless (count($this->unitOptions))
+                    <div class="form-text fs-11 mt-0"><a href="{{ route('goods-heads.index', ['tab' => 'units']) }}">Add units</a> first.</div>
+                @endunless
+            @else
+                <x-searchable-select wire:model.live="goods_item_id" :options="$this->itemOptions" size="sm" :disabled="! $goods_head_id" :invalid="$errors->has('goods_item_id')"
+                    :placeholder="! $goods_head_id ? 'Select a head first' : (count($this->itemOptions) ? 'Select item' : 'No items yet')" />
+                @error('goods_item_id') <div class="invalid-feedback d-block">{{ $message }}</div> @enderror
+            @endif
+        </div>
+
+        {{-- 5b. Goods: quantity × price fills in the amount (which can still be changed, e.g. a discount) --}}
         <div class="{{ $colItem }}">
             <label class="{{ $label }}">Quantity</label>
-            <input type="number" step="any" min="0" class="form-control form-control-sm @error('quantity') is-invalid @enderror" wire:model="quantity" placeholder="e.g. 10"
-                data-ams-qty x-data x-on:input="amsQtyTimesPrice($el)">
-            @error('quantity') <div class="invalid-feedback">{{ $message }}</div> @enderror
+            <div class="input-group input-group-sm has-validation">
+                <input type="number" step="any" min="0" class="form-control @error('quantity') is-invalid @enderror" wire:model="quantity" placeholder="e.g. 10"
+                    data-ams-qty x-data x-on:input="amsQtyTimesPrice($el)">
+                @if ($this->itemUnit)<span class="input-group-text">{{ $this->itemUnit }}</span>@endif
+                @error('quantity') <div class="invalid-feedback">{{ $message }}</div> @enderror
+            </div>
         </div>
         <div class="{{ $colItem }}">
-            <label class="{{ $label }}">Price (each)</label>
+            <label class="{{ $label }}">Price ({{ $this->itemUnit ? 'per '.$this->itemUnit : 'each' }})</label>
             <div class="input-group input-group-sm has-validation">
                 <span class="input-group-text">Rs.</span>
                 <input type="number" step="0.01" min="0" class="form-control @error('unit_price') is-invalid @enderror" wire:model="unit_price" placeholder="0.00"
@@ -762,15 +889,15 @@ $discardDraft = function () {
         </div>
         @if ($method === 'goods' && is_numeric($quantity) && is_numeric($unit_price) && is_numeric($amount)
             && Money::cmp($product = Money::of(round((float) $quantity * (float) $unit_price, 2)), $amount) !== 0)
-            <div class="form-text fs-11 mt-0 text-warning">Changed by hand: {{ Payment::quantityLine($quantity, $unit_price) }} = {{ money($product) }}</div>
+            <div class="form-text fs-11 mt-0 text-warning">Changed by hand: {{ Payment::quantityLine($quantity, $unit_price, $this->itemUnit) }} = {{ money($product) }}</div>
         @endif
     </div>
 
     {{-- 6. Description --}}
     <div class="{{ $asPage ? 'col-xl-4 col-lg-8' : 'col-md-6' }}">
-        <label class="{{ $label }}">{{ $method === 'goods' ? 'Items bought' : 'Description' }} @if ($method === 'goods'){!! $req !!}@endif</label>
+        <label class="{{ $label }}">{{ $method === 'goods' ? ($goods_head_id ? 'Item notes' : 'Items bought') : 'Description' }} @if ($method === 'goods' && ! $goods_head_id){!! $req !!}@endif</label>
         <input type="text" class="form-control form-control-sm @error('item_description') is-invalid @enderror" wire:model="item_description"
-            placeholder="{{ $method === 'goods' ? 'e.g. 20 office chairs, 5 printers' : 'What the money was for' }}">
+            placeholder="{{ $method === 'goods' ? ($goods_head_id ? 'Optional, e.g. brand, size' : 'e.g. 20 office chairs, 5 printers') : 'What the money was for' }}">
         @error('item_description') <div class="invalid-feedback">{{ $message }}</div> @enderror
     </div>
 
@@ -816,7 +943,7 @@ $discardDraft = function () {
     </div>
 @php($itemFields = ob_get_clean())
 
-<div @if ($asPage) x-data="amsDraft(@js(['key' => 'ams-draft:'.auth()->id().':pay-department', 'file' => 'receipt', 'fields' => ['date', 'method', 'company_id', 'account_id', 'supplier_id', 'on_credit', 'department_id', 'quantity', 'unit_price', 'amount', 'taxes', 'item_description', 'reference', 'received_by', 'notes', 'rows', 'editingRow', 'rowReceiptPath', 'rowReceiptName', 'heldBatch', 'draftToken'], 'itemFields' => ['quantity', 'unit_price', 'amount', 'taxes', 'item_description', 'reference', 'received_by', 'notes']]))" x-on:draft-saved.window="clear()" x-on:beforeunload.window="if ($wire.rows.length) { $event.preventDefault(); $event.returnValue = ''; }" @endif>
+<div @if ($asPage) x-data="amsDraft(@js(['key' => 'ams-draft:'.auth()->id().':pay-department', 'file' => 'receipt', 'fields' => ['date', 'method', 'company_id', 'account_id', 'supplier_id', 'on_credit', 'department_id', 'goods_head_id', 'goods_item_id', 'quantity', 'unit_price', 'amount', 'taxes', 'item_description', 'reference', 'received_by', 'notes', 'rows', 'editingRow', 'rowReceiptPath', 'rowReceiptName', 'heldBatch', 'draftToken'], 'itemFields' => ['goods_item_id', 'quantity', 'unit_price', 'amount', 'taxes', 'item_description', 'reference', 'received_by', 'notes']]))" x-on:draft-saved.window="clear()" x-on:beforeunload.window="if ($wire.rows.length) { $event.preventDefault(); $event.returnValue = ''; }" @endif>
     @if ($asPage)
         @include('layouts.partials.form-draft-notice')
         <form wire:submit="addRow" id="paymentFormPage">
@@ -895,8 +1022,13 @@ $discardDraft = function () {
                                         <div class="fs-11 text-muted fw-normal">+ {{ $this->lookups['taxes'][$t['tax_id']] ?? 'Tax' }} {{ money($t['amount']) }}</div>
                                     @endforeach
                                 </td>
-                                <td class="text-truncate" style="max-width: 14rem" title="{{ $row['item_description'] }}">{{ $row['item_description'] ?: '—' }}
-                                    @if ($qty = Payment::quantityLine($row['quantity'] ?? null, $row['unit_price'] ?? null))<div class="fs-11 text-muted">{{ $qty }}</div>@endif
+                                @php($rowItem = ! empty($row['goods_item_id']) ? ($this->lookups['items'][$row['goods_item_id']] ?? null) : null)
+                                <td class="text-truncate" style="max-width: 14rem" title="{{ $row['item_description'] }}">
+                                    @if (! empty($row['goods_head_id']))
+                                        <div class="fw-medium">{{ $this->lookups['heads'][$row['goods_head_id']] ?? 'Head' }}{{ $rowItem ? ' › '.$rowItem->name : '' }}</div>
+                                    @endif
+                                    @if ($row['item_description'] || empty($row['goods_head_id'])){{ $row['item_description'] ?: '—' }}@endif
+                                    @if ($qty = Payment::quantityLine($row['quantity'] ?? null, $row['unit_price'] ?? null, $rowItem?->unit?->name))<div class="fs-11 text-muted">{{ $qty }}</div>@endif
                                 </td>
                                 <td class="text-truncate" style="max-width: 12rem" title="{{ trim($row['reference'].' '.$row['received_by'].' '.$row['notes']) }}">
                                     {{ collect([$row['reference'] ? 'Ref '.$row['reference'] : null, $row['received_by'] ? 'by '.$row['received_by'] : null])->filter()->implode(' · ') ?: '—' }}

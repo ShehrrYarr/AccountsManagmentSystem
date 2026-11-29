@@ -59,6 +59,11 @@ class LookupController extends ApiController
             'suppliers' => Supplier::query()->tap($active)->orderBy('name')->get(['id', 'name', 'phone', 'is_active']),
             'expense_categories' => $admin ? ExpenseCategory::query()->tap($active)->orderBy('name')->get(['id', 'name', 'is_active']) : [],
             'taxes' => \App\Models\Tax::query()->tap($active)->orderBy('name')->get(['id', 'name', 'is_active']),
+            // Goods: heads, their items (each with its unit) and the units list (admin only).
+            'goods_heads' => $admin ? \App\Models\GoodsHead::query()->tap($active)->orderBy('name')->get(['id', 'name', 'is_active']) : [],
+            'goods_items' => $admin ? \App\Models\GoodsItem::query()->tap($active)->with('unit:id,name')->orderBy('name')->get(['id', 'goods_head_id', 'unit_id', 'name', 'is_active'])
+                ->map(fn ($i) => ['id' => $i->id, 'goods_head_id' => $i->goods_head_id, 'name' => $i->name, 'unit' => $i->unit?->name, 'is_active' => $i->is_active, 'last_price' => $i->lastPrice()]) : [],
+            'units' => $admin ? \App\Models\Unit::query()->tap($active)->orderBy('name')->get(['id', 'name', 'is_active']) : [],
             'accounts' => $business,
             'my_accounts' => $admin ? [] : Account::where('agent_id', $user->id)->tap($active)->orderBy('type')->orderBy('name')->get()
                 ->map(fn ($a) => $accountRow($a, true) + ['can_edit' => AccountController::canChange($user, $a)]),

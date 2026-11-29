@@ -16,7 +16,7 @@ use App\Services\PaymentService;
 use App\Support\Money;
 use App\Support\Options;
 
-use function Livewire\Volt\{computed, on, state, uses, usesPagination};
+use function Livewire\Volt\{computed, mount, on, state, uses, usesPagination};
 
 uses([InteractsWithUi::class]);
 usesPagination(theme: 'bootstrap');
@@ -28,12 +28,24 @@ state([
     'method' => '',
     'filterCompany' => null,
     'filterDepartment' => null,
+    'filterHead' => null,   // goods head (Wheat products), and one of its items (Atta)
+    'filterItem' => null,
     'from' => '',
     'to' => '',
     'perPage' => 15,
 ]);
 
+// The Goods Heads pages link here with ?head= / ?item=.
+mount(function () {
+    $this->filterHead = request()->integer('head') ?: null;
+    $this->filterItem = request()->integer('item') ?: null;
+});
+
 $updated = function ($property) {
+    if ($property === 'filterHead') {
+        $this->filterItem = null;
+        unset($this->itemOptions);
+    }
     if ($property !== 'page') {
         $this->resetPage('paymentsPage');
     }
@@ -47,6 +59,8 @@ $baseQuery = computed(fn () => Payment::query()->visibleTo(auth()->user())
         ? $q->whereNull('company_id') : $q->where('company_id', (int) $this->filterCompany))
     ->when($this->departmentId ?? $this->filterDepartment, fn ($q, $id) => $q->where('department_id', $id))
     ->when($this->supplierId, fn ($q, $id) => $q->where('supplier_id', $id))
+    ->when($this->filterHead, fn ($q, $id) => $q->where('goods_head_id', (int) $id))
+    ->when($this->filterItem, fn ($q, $id) => $q->where('goods_item_id', (int) $id))
     ->when($this->method, fn ($q) => $q->where('method', $this->method))
     ->when($this->from, fn ($q) => $q->whereDate('date', '>=', $this->from))
     ->when($this->to, fn ($q) => $q->whereDate('date', '<=', $this->to))
@@ -56,12 +70,14 @@ $baseQuery = computed(fn () => Payment::query()->visibleTo(auth()->user())
             ->orWhere('item_description', 'like', $s)
             ->orWhere('received_by', 'like', $s)
             ->orWhere('notes', 'like', $s)
+            ->orWhereHas('goodsHead', fn ($d) => $d->where('name', 'like', $s))
+            ->orWhereHas('goodsItem', fn ($d) => $d->where('name', 'like', $s))
             ->orWhereHas('department', fn ($d) => $d->where('name', 'like', $s))
             ->orWhereHas('supplier', fn ($d) => $d->where('name', 'like', $s)));
     }));
 
 $payments = computed(fn () => (clone $this->baseQuery)
-    ->with(['company', 'department', 'account.agent', 'supplier', 'pendingRequest', 'latestRequest', 'taxes.tax'])
+    ->with(['company', 'department', 'account.agent', 'supplier', 'pendingRequest', 'latestRequest', 'taxes.tax', 'goodsHead', 'goodsItem.unit'])
     ->orderByDesc('date')->orderByDesc('id')
     ->paginate($this->perPage, pageName: 'paymentsPage'));
 
@@ -70,6 +86,8 @@ $totals = computed(fn () => (clone $this->baseQuery)
 
 $companyOptions = computed(fn () => [['value' => Balances::NONE, 'label' => 'No company (cash)'], ...Options::companies()]);
 $departmentOptions = computed(fn () => Options::departments());
+$headOptions = computed(fn () => Options::goodsHeads($this->filterHead ? (int) $this->filterHead : null));
+$itemOptions = computed(fn () => Options::goodsItems($this->filterHead ? (int) $this->filterHead : null, $this->filterItem ? (int) $this->filterItem : null));
 
 on(['transaction-updated' => function () {
     unset($this->baseQuery, $this->payments, $this->totals);
@@ -109,7 +127,8 @@ on(['approval-updated' => function () {
 }]);
 
 $clearFilters = function () {
-    $this->fill(['search' => '', 'method' => '', 'filterCompany' => null, 'filterDepartment' => null, 'from' => '', 'to' => '']);
+    $this->fill(['search' => '', 'method' => '', 'filterCompany' => null, 'filterDepartment' => null, 'filterHead' => null, 'filterItem' => null, 'from' => '', 'to' => '']);
+    unset($this->itemOptions);
 };
 
 ?>
@@ -133,6 +152,12 @@ $clearFilters = function () {
         @unless ($departmentId)
             <div style="min-width:180px"><x-searchable-select wire:model.live="filterDepartment" :options="$this->departmentOptions" placeholder="All departments" size="sm" /></div>
         @endunless
+        @if ($this->isAdmin && count($this->headOptions))
+            <div style="min-width:160px"><x-searchable-select wire:model.live="filterHead" :options="$this->headOptions" placeholder="All heads" size="sm" /></div>
+            @if ($filterHead)
+                <div style="min-width:150px"><x-searchable-select wire:model.live="filterItem" :options="$this->itemOptions" placeholder="All items" size="sm" /></div>
+            @endif
+        @endif
         <input type="date" class="form-control form-control-sm w-auto" wire:model.live="from" aria-label="From date">
         <input type="date" class="form-control form-control-sm w-auto" wire:model.live="to" aria-label="To date">
         <button type="button" class="btn btn-sm btn-light" wire:click="clearFilters" title="Reset filters"><i class="ri-refresh-line"></i></button>
@@ -146,7 +171,7 @@ $clearFilters = function () {
     </div>
 
     <div class="card-body p-0">
-        <div class="table-responsive" wire:loading.class="ams-loading" wire:target="search,method,filterCompany,filterDepartment,from,to,gotoPage,nextPage,previousPage,perPage">
+        <div class="table-responsive" wire:loading.class="ams-loading" wire:target="search,method,filterCompany,filterDepartment,filterHead,filterItem,from,to,gotoPage,nextPage,previousPage,perPage">
             <table class="table table-hover align-middle mb-0 ams-table">
                 <thead class="table-light">
                     <tr>
@@ -167,8 +192,9 @@ $clearFilters = function () {
                                     <a href="{{ route('departments.show', $p->department_id) }}" class="fw-medium text-body">{{ $p->department->name }}</a>
                                 @endunless
                                 @unless ($companyId)<div class="fs-12 text-muted">{{ $p->company?->name ?? 'No company (cash)' }}</div>@endunless
+                                @if ($p->goods_head_id)<div class="fw-medium"><i class="ri-shopping-basket-line text-muted me-1"></i>{{ $p->goodsLabel() }}</div>@endif
                                 @if ($p->item_description)<div class="text-truncate ams-wrap-sm" title="{{ $p->item_description }}">{{ $p->item_description }}</div>@endif
-                                @if ($qty = \App\Models\Payment::quantityLine($p->quantity, $p->unit_price))<div class="fs-12 text-muted">{{ $qty }}</div>@endif
+                                @if ($qty = \App\Models\Payment::quantityLine($p->quantity, $p->unit_price, $p->goodsItem?->unit?->name))<div class="fs-12 text-muted">{{ $qty }}</div>@endif
                                 <div class="fs-12 text-muted">{{ collect([$p->reference ? 'Ref '.$p->reference : null, $p->received_by ? 'received by '.$p->received_by : null])->filter()->implode(' · ') }}</div>
                                 <div class="d-md-none mt-1">
                                     <span class="badge {{ $p->method->badge() }}">{{ $p->method->label() }}</span>

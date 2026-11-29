@@ -202,6 +202,34 @@ class Balances
      *
      * @return Collection<int, string>  tax_id => paid
      */
+    /**
+     * Goods bought (department goods payments naming a head), keyed by head id, or, for one head,
+     * by item id (0 = the head without an item): amount, quantity (meaningful per item) and times.
+     *
+     * @return Collection<int, object{amount: string, quantity: ?string, times: int}>
+     */
+    public static function goods(?int $companyId = null, mixed $from = null, mixed $to = null, ?int $headId = null): Collection
+    {
+        $by = $headId ? 'goods_item_id' : 'goods_head_id';
+
+        return \App\Models\Payment::query()
+            ->where('method', \App\Enums\PaymentMethod::Goods->value)
+            ->whereNotNull('goods_head_id')
+            ->when($headId, fn ($q) => $q->where('goods_head_id', $headId))
+            ->when($companyId, fn ($q) => $q->where('company_id', $companyId))
+            ->when($from, fn ($q) => $q->whereDate('date', '>=', $from))
+            ->when($to, fn ($q) => $q->whereDate('date', '<=', $to))
+            ->toBase()
+            ->groupBy($by)
+            ->selectRaw("{$by} as k, SUM(amount) as amount, SUM(quantity) as quantity, COUNT(*) as times")
+            ->get()
+            ->mapWithKeys(fn ($r) => [(int) $r->k => (object) [
+                'amount' => Money::of($r->amount ?? 0),
+                'quantity' => $r->quantity === null ? null : (string) $r->quantity,
+                'times' => (int) $r->times,
+            ]]);
+    }
+
     public static function taxes(?int $companyId = null, mixed $from = null, mixed $to = null): Collection
     {
         return self::lines(LedgerAccount::Tax, $companyId)

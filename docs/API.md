@@ -88,7 +88,7 @@ Keep `/lookups` cached on the phone for the offline pickers.
 
 | Method | Path | Who | |
 |---|---|---|---|
-| GET | `/lookups` | all | everything for the pickers in one call: `companies` (agents also get `you_hold` per company), `departments`, `suppliers`, `expense_categories` (admin), `accounts` (admin cash + company banks; balances for admin only), `my_accounts` (agent), `agent_accounts` + `agents` (admin), `payment_methods` (agents: bank transfer only), `transaction_types`, `statement_kinds`, `me`, `server_time` |
+| GET | `/lookups` | all | everything for the pickers in one call: `companies` (agents also get `you_hold` per company), `departments`, `suppliers`, `expense_categories` (admin), `goods_heads`, `goods_items` (each with `goods_head_id`, `unit`, `last_price`) and `units` (admin), `accounts` (admin cash + company banks; balances for admin only), `my_accounts` (agent), `agent_accounts` + `agents` (admin), `payment_methods` (agents: bank transfer only), `transaction_types`, `statement_kinds`, `me`, `server_time` |
 | GET | `/dashboard` | all | **admin:** `money {cash, bank, total, moved}`, `with_agents`, `owed_to_agents`, `cheques_this_month`, `departments_owe`, `held_for_departments`, `owed_to_suppliers`, `profit_this_month`, `approvals_pending` — `?company_id=` for one company (then `money.moved` = what it moved into the cash). **agent:** `you_hold`, `by_company[]`, `accounts[]`, `cheques_this_month`, `payments_this_month`, `waiting_for_admin` |
 | GET | `/notifications` | all | the bell: admin `approvals_pending {cheque_requests, payment_requests, returns, total}`; agent `waiting_for_admin {...}` + `decided_last_7_days {...}` |
 
@@ -146,13 +146,13 @@ has_picture, picture_url, received_by, pending_request, latest_request, created_
 |---|---|---|
 | `cash` | no company, no account: paid from the admin's cash in hand | not allowed |
 | `bank_transfer` | `company_id`* + `account_id`* (that company's bank) | `company_id`* (the company it's for) + `account_id`* (**their own bank**). `method` may be left out |
-| `goods` | `company_id`*, `supplier_id`*, `description`* (what was bought), `on_credit` (true → no account; false → `account_id`* that company's bank), optional `quantity` (up to 3 decimals) + `unit_price` (both or neither; the app fills `amount` with quantity × price, which may still be changed, e.g. a discount) | not allowed |
+| `goods` | `company_id`*, `supplier_id`*, optional `goods_head_id` + `goods_item_id` (an item of that head; a missing head is taken from the item; turned-off ones refused on new payments), `description`* (what was bought; optional when a head is given), `on_credit` (true → no account; false → `account_id`* that company's bank), optional `quantity` (up to 3 decimals) + `unit_price` (both or neither; the app fills `amount` with quantity × price, which may still be changed, e.g. a discount) | not allowed |
 
 An agent's payment counts straight away and lowers what they hold of that company's money; paying
 more than they hold is allowed (the company then owes the agent).
 
 **Payment object:** `id, date, method, method_label, company (null = cash), department, account,
-supplier, on_credit, amount, taxes [{tax_id, name, amount}], tax_total, description, quantity (goods, e.g. "2.5", or null), unit_price (or null), reference, received_by, notes, summary, has_receipt,
+supplier, on_credit, amount, taxes [{tax_id, name, amount}], tax_total, description, goods_head {id, name} (or null), goods_item {id, name, unit} (or null), quantity (goods, e.g. "2.5", or null), unit_price (or null), reference, received_by, notes, summary, has_receipt,
 receipt_url, paid_by_agent, created_by, pending_request, latest_request, created_at, updated_at`.
 
 ---

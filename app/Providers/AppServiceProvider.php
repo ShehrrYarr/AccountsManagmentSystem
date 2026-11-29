@@ -50,6 +50,9 @@ class AppServiceProvider extends ServiceProvider
             'deal_closing' => DealClosing::class,
             'opening_balance' => OpeningBalance::class,
             'tax' => \App\Models\Tax::class,
+            'unit' => \App\Models\Unit::class,
+            'goods_head' => \App\Models\GoodsHead::class,
+            'goods_item' => \App\Models\GoodsItem::class,
         ]);
 
         Paginator::useBootstrapFive();

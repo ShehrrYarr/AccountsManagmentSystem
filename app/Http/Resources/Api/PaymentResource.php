@@ -28,6 +28,8 @@ class PaymentResource extends ApiResource
             'taxes' => $this->taxes->map(fn ($t) => ['tax_id' => $t->tax_id, 'name' => $t->tax?->name, 'amount' => self::money($t->amount)])->values(),
             'tax_total' => self::money($this->taxTotal()),
             'description' => $this->item_description,
+            'goods_head' => self::ref($this->goodsHead),
+            'goods_item' => $this->goodsItem ? ['id' => $this->goodsItem->id, 'name' => $this->goodsItem->name, 'unit' => $this->goodsItem->unit?->name] : null,
             'quantity' => $this->quantity === null ? null : rtrim(rtrim((string) $this->quantity, '0'), '.'),
             'unit_price' => self::money($this->unit_price),
             'reference' => $this->reference,

@@ -24,7 +24,7 @@ use Illuminate\Validation\ValidationException;
  */
 class PaymentController extends ApiController
 {
-    private const WITH = ['company', 'department', 'account.agent', 'supplier', 'creator', 'taxes.tax'];
+    private const WITH = ['company', 'department', 'account.agent', 'supplier', 'creator', 'taxes.tax', 'goodsHead', 'goodsItem.unit'];
 
     public function __construct(private PaymentService $payments, private PaymentApprovalService $approvals) {}
 

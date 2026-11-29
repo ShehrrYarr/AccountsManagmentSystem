@@ -72,6 +72,7 @@
         <li class="menu-title" role="presentation">Setup</li>
         {!! $item('opening-balances.index', 'ri-flag-line', 'Opening Balances', 'opening-balances.*') !!}
         {!! $item('expense-categories.index', 'ri-price-tag-3-line', 'Expense Categories', 'expense-categories.*') !!}
+        {!! $item('goods-heads.index', 'ri-shopping-basket-line', 'Goods Heads', 'goods-heads.*') !!}
 
         <li class="menu-title" role="presentation">Administration</li>
         {!! $item('users.index', 'ri-team-line', 'Users & Agents', 'users.*') !!}
