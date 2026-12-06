@@ -39,6 +39,14 @@ class Balances
         return $companyId ? ($names[$companyId] ?? \App\Models\Company::withTrashed()->find($companyId)?->name ?? '?') : 'No company (cash)';
     }
 
+    /** Every posted tax line: Tax (paid on payments) and Department lines naming a tax (taken from cheques). */
+    public static function taxLines(?int $companyId = null): Builder
+    {
+        return self::forCompany(JournalLedgerEntry::posted()
+            ->whereIn('journal_ledger_entries.ledger_account', [LedgerAccount::Tax->value, LedgerAccount::Department->value])
+            ->whereNotNull('journal_ledger_entries.tax_id'), $companyId);
+    }
+
     private static function lines(LedgerAccount $account, ?int $companyId = null, mixed $asOf = null): Builder
     {
         return self::forCompany(JournalLedgerEntry::posted()
@@ -198,11 +206,6 @@ class Balances
     }
 
     /**
-     * Taxes paid per tax (the company's cost), optionally for one company and a period.
-     *
-     * @return Collection<int, string>  tax_id => paid
-     */
-    /**
      * Goods bought (department goods payments naming a head), keyed by head id, or, for one head,
      * by item id (0 = the head without an item): amount, quantity (meaningful per item) and times.
      *
@@ -230,9 +233,15 @@ class Balances
             ]]);
     }
 
+    /**
+     * Taxes paid per tax, optionally for one company and a period: on supplier payments (the
+     * company's cost) and taken from govt cheques (charged to the department).
+     *
+     * @return Collection<int, object{paid: string, times: int}>  by tax_id
+     */
     public static function taxes(?int $companyId = null, mixed $from = null, mixed $to = null): Collection
     {
-        return self::lines(LedgerAccount::Tax, $companyId)
+        return self::taxLines($companyId)
             ->when($from, fn ($q) => $q->where('transactions.date', '>=', Carbon::parse($from)->toDateString()))
             ->when($to, fn ($q) => $q->where('transactions.date', '<=', Carbon::parse($to)->toDateString()))
             ->groupBy('journal_ledger_entries.tax_id')

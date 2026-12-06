@@ -255,7 +255,7 @@ class PaymentService
 
         if ($agentPayment) {
             $this->prepareAgentPayment($payment, $method, $account, $by, $keep);
-            $this->prepareTaxes($payment, $data, true);
+            $this->prepareTaxes($payment, $data, false); // department payments carry no taxes
 
             return $payment;
         }
@@ -283,8 +283,8 @@ class PaymentService
                 }
                 break;
         }
-        // Taxes leave the bank on top of the payment: not for cash, nor goods bought on credit.
-        $this->prepareTaxes($payment, $data, $method === PaymentMethod::BankTransfer || ($method === PaymentMethod::Goods && ! $payment->on_credit));
+        // Department payments carry no taxes (taxes are taken from govt cheques instead).
+        $this->prepareTaxes($payment, $data, false);
 
         return $payment;
     }

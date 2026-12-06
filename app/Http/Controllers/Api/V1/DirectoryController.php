@@ -51,6 +51,7 @@ class DirectoryController extends ApiController
             ]],
             'taxes' => [\App\Models\Tax::class, [
                 'name' => ['required', 'string', 'max:255', Rule::unique('taxes', 'name')->ignore($ignore)],
+                'rate' => ['nullable', 'numeric', 'gt:0', 'lt:100'],
                 'is_active' => ['boolean'],
             ]],
         };
@@ -77,7 +78,7 @@ class DirectoryController extends ApiController
                 return (new DirectoryResource($r))->toArray($request) + match ($kind) {
                     'departments' => ['spent' => Money::add(...$b->pluck('spent')->all()), 'received' => Money::add(...$b->pluck('received')->all()), 'balance' => Money::add(...$b->pluck('balance')->all())],
                     'suppliers' => ['purchased' => Money::add(...$b->pluck('purchased')->all()), 'paid' => Money::add(...$b->pluck('paid')->all()), 'owed' => Money::add(...$b->pluck('owed')->all())],
-                    'taxes' => ['paid' => $balances->get($r->id)?->paid ?? '0.00', 'times_paid' => $balances->get($r->id)?->times ?? 0],
+                    'taxes' => ['rate' => $r->rate, 'paid' => $balances->get($r->id)?->paid ?? '0.00', 'times_paid' => $balances->get($r->id)?->times ?? 0],
                     default => [],
                 };
             });

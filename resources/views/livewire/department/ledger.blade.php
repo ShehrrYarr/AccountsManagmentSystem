@@ -72,7 +72,7 @@ $preset = function (string $range) {
     <div wire:loading.class="ams-loading" wire:target="from,to,preset">
         <div class="row g-3 mb-3">
             <div class="col-sm-6 col-xl-3"><x-stat-card label="Opening" :value="money($d['opening'])" icon="ri-flag-line" color="secondary" :hint="$d['from'] ? 'Remaining on '.e($d['from']->format('d M Y')) : 'From the beginning'" /></div>
-            <div class="col-sm-6 col-xl-3"><x-stat-card label="Cheques" :value="money($d['totals']['cheques'])" icon="ri-bank-card-line" color="success" :hint="number_format($d['counts']['cheques']).' '.\Illuminate\Support\Str::plural('cheque', $d['counts']['cheques'])" /></div>
+            <div class="col-sm-6 col-xl-3"><x-stat-card label="Cheques" :value="money($d['totals']['cheques'])" icon="ri-bank-card-line" color="success" :hint="number_format($d['counts']['cheques']).' '.\Illuminate\Support\Str::plural('cheque', $d['counts']['cheques']).(Money::isPositive($d['totals']['taxes']) ? ' · taxes taken '.e(money($d['totals']['taxes'])) : '')" /></div>
             <div class="col-sm-6 col-xl-3"><x-stat-card label="Payments" :value="money($d['totals']['payments'])" icon="ri-hand-coin-line" color="warning" :hint="number_format($d['counts']['payments']).' '.\Illuminate\Support\Str::plural('payment', $d['counts']['payments'])" /></div>
             <div class="col-sm-6 col-xl-3"><x-stat-card label="Remaining" :value="money($d['closing'])" icon="ri-scales-3-line" :color="Money::isNegative($d['closing']) ? 'danger' : 'primary'" :hint="'On '.e($d['to']->format('d M Y'))" /></div>
         </div>
@@ -101,7 +101,7 @@ $preset = function (string $range) {
                             <tr wire:key="dl-{{ $r['id'] }}">
                                 <td class="text-nowrap">{{ $r['date']->format('d M Y') }}</td>
                                 <td style="min-width:220px">
-                                    <span class="badge {{ $r['kind'] === 'cheque' ? 'bg-success-subtle text-success' : ($r['kind'] === 'payment' ? 'bg-warning-subtle text-warning' : 'bg-secondary-subtle text-secondary') }}">{{ $r['type'] }}</span>
+                                    <span class="badge {{ $r['kind'] === 'cheque' ? 'bg-success-subtle text-success' : ($r['kind'] === 'payment' ? 'bg-warning-subtle text-warning' : ($r['kind'] === 'tax' ? 'bg-danger-subtle text-danger' : 'bg-secondary-subtle text-secondary')) }}">{{ $r['type'] }}</span>
                                     @if ($r['particulars'] !== $r['type'])<div>{{ $r['particulars'] }}</div>@endif
                                     @if ($r['notes'])<div class="fs-12 text-muted">{{ $r['notes'] }}</div>@endif
                                 </td>

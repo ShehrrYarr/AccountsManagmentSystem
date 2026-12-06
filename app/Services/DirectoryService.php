@@ -75,7 +75,8 @@ class DirectoryService
     public function saveTax(?\App\Models\Tax $tax, array $data): \App\Models\Tax
     {
         $tax ??= new \App\Models\Tax(['is_active' => true]);
-        $tax->fill(Arr::only($data, ['name', 'is_active']));
+        $tax->fill(Arr::only($data, ['name', 'rate', 'is_active']));
+        $tax->rate = filled($tax->rate) ? $tax->rate : null;
         $tax->name = trim((string) $tax->name);
         $tax->save();
 

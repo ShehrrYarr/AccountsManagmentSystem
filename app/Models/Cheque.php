@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Enums\LedgerAccount;
 use App\Enums\TransactionType;
 use App\Models\Concerns\Auditable;
+use App\Models\Concerns\HasTaxes;
 use App\Models\Concerns\HasTransactions;
 use App\Models\Contracts\PostsToLedger;
 use App\Support\Money;
@@ -23,10 +24,16 @@ use Illuminate\Support\Carbon;
  *
  *   Dr Bank (amount − charges)
  *   Dr Bank charges            / Cr Department (full amount)
+ *
+ * Taxes paid to the govt on the cheque (HasTaxes, added after the deposit, each a % of the cheque)
+ * are taken from it: each one leaves the cheque's bank and is charged to the department, on the
+ * deposit date, so the department is credited with what was actually received:
+ *
+ *   Dr Department (tax_id) / Cr Bank
  */
 class Cheque extends Model implements PostsToLedger
 {
-    use Auditable, HasFactory, HasTransactions, SoftDeletes;
+    use Auditable, HasFactory, HasTaxes, HasTransactions, SoftDeletes;
 
     /** Pakistani cheques are valid for 6 months from the cheque date. */
     public const VALIDITY_MONTHS = 6;
@@ -96,6 +103,12 @@ class Cheque extends Model implements PostsToLedger
         return Money::sub($this->amount, $this->bank_charges);
     }
 
+    /** What is left of the cheque after bank charges and the taxes taken from it. */
+    public function netReceived(): string
+    {
+        return Money::sub($this->netDeposit(), $this->taxTotal());
+    }
+
     /** Last day the cheque can be deposited. */
     public static function expiryFor(\DateTimeInterface|string $chequeDate): Carbon
     {
@@ -107,7 +120,7 @@ class Cheque extends Model implements PostsToLedger
         $dept = $this->department?->name ?? 'department';
         $charges = Money::isPositive($this->bank_charges) ? ' (bank charges '.money($this->bank_charges).')' : '';
 
-        return [[
+        $deposit = [
             'type' => TransactionType::ChequeDeposit,
             'date' => $this->date,
             'lines' => [
@@ -124,6 +137,32 @@ class Cheque extends Model implements PostsToLedger
                 'description' => "Govt cheque #{$this->cheque_number} for {$dept} deposited into {$this->depositAccount?->shortLabel()}{$charges}",
                 'notes' => collect([$this->deposit_reference ? 'Slip '.$this->deposit_reference : null, $this->notes])->filter()->implode(' · ') ?: null,
             ],
-        ]];
+        ];
+
+        // No bank or company names here: department logins read these descriptions.
+        $taxes = $this->taxes()->with('tax')->get()->map(fn (PaymentTax $t) => [
+            'type' => TransactionType::Tax,
+            'date' => $this->date,
+            'lines' => [
+                ['account' => LedgerAccount::Department, 'debit' => $t->amount, 'company_id' => $this->company_id, 'department_id' => $this->department_id, 'tax_id' => $t->tax_id],
+                ['account' => LedgerAccount::Money, 'credit' => $t->amount, 'company_id' => $this->company_id, 'account_id' => $this->deposit_account_id],
+            ],
+            'attributes' => [
+                'company_id' => $this->company_id,
+                'department_id' => $this->department_id,
+                'account_id' => $this->deposit_account_id,
+                'reference' => $this->cheque_number,
+                'amount' => $t->amount,
+                'description' => ($t->tax?->name ?? 'Tax').($t->rate !== null ? ' '.self::rateLabel($t->rate) : '')." on: Govt cheque #{$this->cheque_number} ({$dept})",
+            ],
+        ])->all();
+
+        return [$deposit, ...$taxes];
+    }
+
+    /** 10.00 → "10%", 4.50 → "4.5%". */
+    public static function rateLabel(mixed $rate): string
+    {
+        return rtrim(rtrim(number_format((float) $rate, 2, '.', ''), '0'), '.').'%';
     }
 }

@@ -248,8 +248,8 @@ $updatedGoodsItemId = function () {
     }
 };
 
-/** Taxes go with money leaving a bank: bank transfers (agents' too) and goods paid from a bank. */
-$taxable = fn () => ! $this->isAdmin || $this->method === 'bank_transfer' || ($this->method === 'goods' && $this->on_credit !== '1');
+/** Department payments carry no taxes (taxes are taken from govt cheques, and paid on supplier payments). */
+$taxable = fn () => false;
 
 $resetForm = function () {
     $this->fill([

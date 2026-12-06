@@ -53,6 +53,9 @@
             <td><div class="label">Opening</div><div class="value">{{ money($opening) }}</div></td>
             <td><div class="label">Cheques ({{ $counts['cheques'] }})</div><div class="value">{{ money($totals['cheques']) }}</div></td>
             <td><div class="label">Payments ({{ $counts['payments'] }})</div><div class="value">{{ money($totals['payments']) }}</div></td>
+            @if (\App\Support\Money::isPositive($totals['taxes'] ?? 0))
+                <td><div class="label">Taxes on cheques ({{ $counts['taxes'] }})</div><div class="value">{{ money($totals['taxes']) }}</div></td>
+            @endif
             <td><div class="label">Remaining</div><div class="value {{ \App\Support\Money::isNegative($closing) ? 'neg' : '' }}">{{ money($closing) }}</div></td>
         </tr>
     </table>

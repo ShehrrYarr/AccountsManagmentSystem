@@ -97,6 +97,7 @@ class ReportService
         $start = $from ?? '0001-01-01';
         $cheque = TransactionType::ChequeDeposit->value;
         [$pay, $goods] = [TransactionType::DepartmentPayment->value, TransactionType::GoodsPurchase->value];
+        $tax = TransactionType::Tax->value; // taxes taken from cheques
 
         $sums = Balances::forCompany(JournalLedgerEntry::posted()
             ->where('journal_ledger_entries.ledger_account', LedgerAccount::Department->value), $companyId)
@@ -106,9 +107,10 @@ class ReportService
                 SUM(CASE WHEN transactions.date < ? THEN credit - debit ELSE 0 END) as opening,
                 SUM(CASE WHEN transactions.date >= ? AND transactions.type = ? THEN credit - debit ELSE 0 END) as cheques,
                 SUM(CASE WHEN transactions.date >= ? AND transactions.type IN (?, ?) THEN debit - credit ELSE 0 END) as payments,
-                SUM(CASE WHEN transactions.date >= ? AND transactions.type NOT IN (?, ?, ?) THEN credit - debit ELSE 0 END) as other,
+                SUM(CASE WHEN transactions.date >= ? AND transactions.type = ? THEN debit - credit ELSE 0 END) as taxes,
+                SUM(CASE WHEN transactions.date >= ? AND transactions.type NOT IN (?, ?, ?, ?) THEN credit - debit ELSE 0 END) as other,
                 SUM(CASE WHEN transactions.date >= ? THEN 1 ELSE 0 END) as entries',
-                [$start, $start, $cheque, $start, $pay, $goods, $start, $cheque, $pay, $goods, $start])
+                [$start, $start, $cheque, $start, $pay, $goods, $start, $tax, $start, $cheque, $pay, $goods, $tax, $start])
             ->get()->keyBy('id');
 
         $names = Department::whereIn('id', $sums->keys())->pluck('name', 'id');
@@ -118,20 +120,23 @@ class ReportService
             'opening' => Money::of($s->opening),
             'cheques' => Money::of($s->cheques),
             'payments' => Money::of($s->payments),
+            'taxes' => Money::of($s->taxes),
             'other' => Money::of($s->other),
-            'remaining' => Money::add($s->opening, $s->cheques, Money::sub(0, $s->payments), $s->other),
+            'remaining' => Money::add($s->opening, $s->cheques, Money::sub(0, Money::add($s->payments, $s->taxes)), $s->other),
             'entries' => (int) $s->entries,
             '_link' => route('reports.balance-sheet.department', ['department' => $s->id] + $query),
         ])->reject(fn ($r) => $r['entries'] === 0 && Money::isZero($r['opening']))->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE)->values();
 
         $total = fn (string $key) => Money::add('0', ...$rows->pluck($key)->all());
         $hasOther = $rows->contains(fn ($r) => ! Money::isZero($r['other']));
+        $hasTaxes = $rows->contains(fn ($r) => ! Money::isZero($r['taxes']));
 
         $columns = array_values(array_filter([
             ['key' => 'name', 'label' => 'Department'],
             $from ? ['key' => 'opening', 'label' => 'Remaining at start', 'type' => 'money'] : null,
             ['key' => 'cheques', 'label' => 'Cheques', 'type' => 'money'],
             ['key' => 'payments', 'label' => 'Payments', 'type' => 'money'],
+            $hasTaxes ? ['key' => 'taxes', 'label' => 'Taxes on cheques', 'type' => 'money'] : null,
             $hasOther ? ['key' => 'other', 'label' => 'Closed deals / other', 'type' => 'money'] : null,
             ['key' => 'remaining', 'label' => 'Remaining balance', 'type' => 'money', 'signed' => true],
         ]));
@@ -146,10 +151,10 @@ class ReportService
                 'title' => 'Departments',
                 'columns' => $columns,
                 'rows' => $rows->all(),
-                'totals' => ['name' => 'Total', 'opening' => $total('opening'), 'cheques' => $total('cheques'), 'payments' => $total('payments'), 'other' => $total('other'), 'remaining' => $total('remaining')],
+                'totals' => ['name' => 'Total', 'opening' => $total('opening'), 'cheques' => $total('cheques'), 'payments' => $total('payments'), 'taxes' => $total('taxes'), 'other' => $total('other'), 'remaining' => $total('remaining')],
                 'empty' => 'No department has entries in this period.',
             ]],
-            'note' => 'Remaining balance = cheques received − payments made for the department. Below zero: more was paid than their cheques (the department owes you). Click a department to see all its entries.',
+            'note' => 'Remaining balance = cheques received − payments made for the department − taxes taken from its cheques. Below zero: more was paid than their cheques (the department owes you). Click a department to see all its entries.',
         ];
     }
 
@@ -158,45 +163,46 @@ class ReportService
     private function cheques(User $user, ?int $companyId, ?string $from, string $to): array
     {
         $cheques = Cheque::query()->visibleTo($user)
-            ->with(['department', 'company', 'depositAccount', 'receiver'])
+            ->with(['department', 'company', 'depositAccount', 'receiver', 'taxes'])
             ->tap(fn ($q) => $this->forCompany($q, $companyId))
             ->tap(fn ($q) => $this->period($q, 'date', $from, $to))
             ->orderBy('date')->orderBy('id')->get();
 
-        $group = fn (Collection $by, string $label) => $by->map(fn (Collection $c, $name) => [
-            'name' => $name ?: '—',
+        // Net = what was left after bank charges and the taxes taken from the cheques.
+        $sums = fn (Collection $c) => [
             'count' => $c->count(),
             'amount' => Money::add('0', ...$c->pluck('amount')->all()),
             'charges' => Money::add('0', ...$c->pluck('bank_charges')->all()),
-            'net' => Money::add('0', ...$c->map->netDeposit()->all()),
-        ])->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE)->values()->all();
-
-        $totals = [
-            'count' => $cheques->count(),
-            'amount' => Money::add('0', ...$cheques->pluck('amount')->all()),
-            'charges' => Money::add('0', ...$cheques->pluck('bank_charges')->all()),
-            'net' => Money::add('0', ...$cheques->map->netDeposit()->all()),
+            'taxes' => Money::add('0', ...$c->map->taxTotal()->all()),
+            'net' => Money::add('0', ...$c->map->netReceived()->all()),
         ];
-        $sumColumns = fn (string $label) => [
+        $group = fn (Collection $by) => $by->map(fn (Collection $c, $name) => ['name' => $name ?: '—'] + $sums($c))
+            ->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE)->values()->all();
+
+        $totals = $sums($cheques);
+        $hasTaxes = Money::isPositive($totals['taxes']);
+        $sumColumns = fn (string $label) => array_values(array_filter([
             ['key' => 'name', 'label' => $label],
             ['key' => 'count', 'label' => 'Cheques', 'type' => 'int'],
             ['key' => 'amount', 'label' => 'Amount', 'type' => 'money'],
             ['key' => 'charges', 'label' => 'Bank charges', 'type' => 'money'],
-            ['key' => 'net', 'label' => 'Net deposited', 'type' => 'money'],
-        ];
+            $hasTaxes ? ['key' => 'taxes', 'label' => 'Taxes', 'type' => 'money'] : null,
+            ['key' => 'net', 'label' => $hasTaxes ? 'Net received' : 'Net deposited', 'type' => 'money'],
+        ]));
 
         return [
-            'stats' => [
+            'stats' => array_values(array_filter([
                 ['label' => 'Cheques', 'value' => $totals['amount'], 'icon' => 'ri-bank-card-line', 'color' => 'success', 'hint' => $totals['count'].' '.str('cheque')->plural($totals['count'])],
                 ['label' => 'Bank charges', 'value' => $totals['charges'], 'icon' => 'ri-scissors-cut-line', 'color' => 'warning'],
-                ['label' => 'Net deposited', 'value' => $totals['net'], 'icon' => 'ri-safe-2-line', 'color' => 'primary'],
-            ],
+                $hasTaxes ? ['label' => 'Taxes', 'value' => $totals['taxes'], 'icon' => 'ri-percent-line', 'color' => 'danger'] : null,
+                ['label' => $hasTaxes ? 'Net received' : 'Net deposited', 'value' => $totals['net'], 'icon' => 'ri-safe-2-line', 'color' => 'primary'],
+            ])),
             'sections' => [
-                ['title' => 'By department', 'columns' => $sumColumns('Department'), 'rows' => $group($cheques->groupBy(fn ($c) => $c->department?->name), 'Department'),
+                ['title' => 'By department', 'columns' => $sumColumns('Department'), 'rows' => $group($cheques->groupBy(fn ($c) => $c->department?->name)),
                     'totals' => ['name' => 'Total'] + $totals, 'empty' => 'No cheques in this period.'],
-                ['title' => 'By company', 'columns' => $sumColumns('Company'), 'rows' => $group($cheques->groupBy(fn ($c) => $c->company?->name), 'Company'),
+                ['title' => 'By company', 'columns' => $sumColumns('Company'), 'rows' => $group($cheques->groupBy(fn ($c) => $c->company?->name)),
                     'totals' => ['name' => 'Total'] + $totals, 'empty' => 'No cheques in this period.'],
-                ['title' => 'All cheques', 'columns' => [
+                ['title' => 'All cheques', 'columns' => array_values(array_filter([
                     ['key' => 'date', 'label' => 'Deposited', 'type' => 'date'],
                     ['key' => 'number', 'label' => 'Cheque no.'],
                     ['key' => 'cheque_date', 'label' => 'Cheque date', 'type' => 'date'],
@@ -206,8 +212,9 @@ class ReportService
                     ['key' => 'by', 'label' => 'Received by'],
                     ['key' => 'amount', 'label' => 'Amount', 'type' => 'money'],
                     ['key' => 'charges', 'label' => 'Charges', 'type' => 'money'],
+                    $hasTaxes ? ['key' => 'taxes', 'label' => 'Taxes', 'type' => 'money'] : null,
                     ['key' => 'net', 'label' => 'Net', 'type' => 'money'],
-                ], 'rows' => $cheques->map(fn (Cheque $c) => [
+                ])), 'rows' => $cheques->map(fn (Cheque $c) => [
                     'date' => $c->date,
                     'number' => $c->cheque_number,
                     'cheque_date' => $c->cheque_date,
@@ -217,8 +224,9 @@ class ReportService
                     'by' => $c->receiver?->name,
                     'amount' => $c->amount,
                     'charges' => $c->bank_charges,
-                    'net' => $c->netDeposit(),
-                ])->all(), 'totals' => ['date' => 'Total', 'amount' => $totals['amount'], 'charges' => $totals['charges'], 'net' => $totals['net']],
+                    'taxes' => $c->taxTotal(),
+                    'net' => $c->netReceived(),
+                ])->all(), 'totals' => ['date' => 'Total', 'amount' => $totals['amount'], 'charges' => $totals['charges'], 'taxes' => $totals['taxes'], 'net' => $totals['net']],
                     'empty' => 'No cheques in this period.'],
             ],
         ];

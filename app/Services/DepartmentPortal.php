@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\PaymentMethod;
+use App\Enums\TransactionType;
 use App\Models\Account;
 use App\Models\Cheque;
 use App\Models\DealClosing;
@@ -46,6 +47,7 @@ class DepartmentPortal
         $rows = [];
         $cheques = '0.00';
         $payments = '0.00';
+        $taxes = '0.00';
         foreach ($s['rows'] as $r) {
             $t = $transactions->get($r['id']);
             $row = self::scrub($this->describe($t, $t?->source), $hidden) + [
@@ -60,6 +62,8 @@ class DepartmentPortal
                 $cheques = Money::add($cheques, Money::sub($r['credit'] ?? '0', $r['debit'] ?? '0'));
             } elseif ($row['kind'] === 'payment') {
                 $payments = Money::add($payments, Money::sub($r['debit'] ?? '0', $r['credit'] ?? '0'));
+            } elseif ($row['kind'] === 'tax') {
+                $taxes = Money::add($taxes, Money::sub($r['debit'] ?? '0', $r['credit'] ?? '0'));
             }
             $rows[] = $row;
         }
@@ -70,10 +74,11 @@ class DepartmentPortal
             'to' => $s['to'],
             'opening' => $s['opening'],
             'rows' => $rows,
-            'totals' => ['cheques' => $cheques, 'payments' => $payments, 'cheque' => $s['totals']['credit'], 'payment' => $s['totals']['debit']],
+            'totals' => ['cheques' => $cheques, 'payments' => $payments, 'taxes' => $taxes, 'cheque' => $s['totals']['credit'], 'payment' => $s['totals']['debit']],
             'counts' => [
                 'cheques' => count(array_filter($rows, fn ($r) => $r['kind'] === 'cheque')),
                 'payments' => count(array_filter($rows, fn ($r) => $r['kind'] === 'payment')),
+                'taxes' => count(array_filter($rows, fn ($r) => $r['kind'] === 'tax')),
             ],
             'closing' => $s['closing'],
             'generatedAt' => now(),
@@ -91,8 +96,9 @@ class DepartmentPortal
             'remaining' => $all['closing'],
             'cheques' => $all['totals']['cheques'],
             'payments' => $all['totals']['payments'],
+            'taxes' => $all['totals']['taxes'],
             'counts' => $all['counts'],
-            'month' => ['cheques' => $month['totals']['cheques'], 'payments' => $month['totals']['payments'], 'counts' => $month['counts']],
+            'month' => ['cheques' => $month['totals']['cheques'], 'payments' => $month['totals']['payments'], 'taxes' => $month['totals']['taxes'], 'counts' => $month['counts']],
             'latest' => array_slice(array_reverse($all['rows']), 0, $latest),
             'lastEntry' => $all['rows'] ? end($all['rows'])['date'] : null,
         ];
@@ -108,6 +114,16 @@ class DepartmentPortal
         ];
 
         return match (true) {
+            // A tax paid to the govt, taken from one of the department's cheques.
+            $source instanceof Cheque && $t?->type === TransactionType::Tax => array_merge($row, [
+                'kind' => 'tax',
+                'type' => 'Tax on cheque',
+                'particulars' => Str::before((string) $t->description, ' on:').' on govt cheque #'.$source->cheque_number,
+                'cheque_number' => $source->cheque_number,
+                'account' => self::accountName($source->depositAccount),
+                'reference' => null,
+                'notes' => null,
+            ]),
             $source instanceof Cheque => array_merge($row, [
                 'kind' => 'cheque',
                 'type' => 'Cheque received',

@@ -19,7 +19,7 @@
         </div>
         <div class="col-md-4">
             <x-stat-card label="Cheques received" :value="money($d['cheques'])" icon="ri-bank-card-line" color="success"
-                :hint="number_format($d['counts']['cheques']).' '.\Illuminate\Support\Str::plural('cheque', $d['counts']['cheques']).' · this month '.e(money($d['month']['cheques']))" />
+                :hint="number_format($d['counts']['cheques']).' '.\Illuminate\Support\Str::plural('cheque', $d['counts']['cheques']).' · this month '.e(money($d['month']['cheques'])).(\App\Support\Money::isPositive($d['taxes']) ? ' · taxes taken '.e(money($d['taxes'])) : '')" />
         </div>
         <div class="col-md-4">
             <x-stat-card label="Payments made" :value="money($d['payments'])" icon="ri-hand-coin-line" color="warning"
@@ -50,7 +50,7 @@
                         <tr>
                             <td class="text-nowrap">{{ $r['date']->format('d M Y') }}</td>
                             <td>
-                                <span class="badge {{ $r['kind'] === 'cheque' ? 'bg-success-subtle text-success' : ($r['kind'] === 'payment' ? 'bg-warning-subtle text-warning' : 'bg-secondary-subtle text-secondary') }}">{{ $r['type'] }}</span>
+                                <span class="badge {{ $r['kind'] === 'cheque' ? 'bg-success-subtle text-success' : ($r['kind'] === 'payment' ? 'bg-warning-subtle text-warning' : ($r['kind'] === 'tax' ? 'bg-danger-subtle text-danger' : 'bg-secondary-subtle text-secondary')) }}">{{ $r['type'] }}</span>
                                 @if ($r['particulars'] !== $r['type'])<div class="text-truncate" style="max-width:340px">{{ $r['particulars'] }}</div>@endif
                             </td>
                             <td class="d-none d-md-table-cell">{{ $r['account'] ?? '—' }}</td>
