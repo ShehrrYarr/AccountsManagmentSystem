@@ -34,7 +34,7 @@
         </a>
         <ul class="slide-menu" role="menu">
             {!! $sub('cheques.create', 'Deposit Cheque') !!}
-            {!! $sub('payments.create', 'Pay Department') !!}
+            {!! $sub('payments.create', 'Department Expense') !!}
             @if ($isAdmin)
                 {!! $sub('supplier-payments.create', 'Pay Supplier') !!}
             @endif
