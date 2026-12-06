@@ -238,7 +238,7 @@ Their own department only, across all companies together; company names, supplie
 | GET | `/department/ledger` | `from`, `to`. Returns `department, from, to, opening, cheques, payments, counts, closing, rows[]` |
 | GET | `/department/ledger/pdf` | `from`, `to`: the same ledger as a PDF |
 
-A row: `{id, date, kind (cheque / payment / opening / settled), type, particulars, cheque_number, issuing_branch, cheque_date, account (bank name or "Cash"), reference, notes, cheque, payment, remaining}`.
+A row: `{id, date, kind (cheque / payment / opening / settled), type, particulars, cheque_number, issuing_branch, cheque_date, account (bank name and the last 4 digits of the account number, or "Cash"; company and agent names are removed from every text), reference, notes, cheque, payment, remaining}`.
 Remaining = cheques − payments; below zero, more was paid for the department than its cheques.
 
 ## 12. Pictures and receipts

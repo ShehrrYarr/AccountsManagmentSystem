@@ -37,11 +37,13 @@ class DepartmentLoginTest extends TestCase
         parent::setUp();
         $this->setUpLedger();
         $this->other = $this->makeCompany('Al-Majeed Enterprises');
-        $this->otherBank = $this->makeBank($this->other, 'UBL Current');
+        // Accounts are often named after their company: the department must still not see it.
+        $this->otherBank = app(\App\Services\MasterDataService::class)->saveAccount(null, ['company_id' => $this->other->id, 'type' => 'bank',
+            'name' => 'Al-Majeed Enterprises UBL', 'bank_name' => 'UBL', 'account_number' => '0011-2233-4455', 'is_active' => true]);
         $this->otherDept = $this->makeDepartment('Police Dept');
 
         // Health Dept: two cheques through two companies, a bank transfer and goods; Police Dept: one cheque.
-        $this->cheque(['amount' => '100000', 'cheque_number' => '555111', 'issuing_branch' => 'Mall Road', 'notes' => 'March release', 'date' => '2026-03-02', 'cheque_date' => '2026-03-01']);
+        $this->cheque(['amount' => '100000', 'cheque_number' => '555111', 'issuing_branch' => 'Mall Road', 'notes' => 'March release (Al-Noor Traders)', 'date' => '2026-03-02', 'cheque_date' => '2026-03-01']);
         $this->cheque(['company_id' => $this->other->id, 'deposit_account_id' => $this->otherBank->id, 'amount' => '40000', 'cheque_number' => '555222', 'date' => '2026-03-05', 'cheque_date' => '2026-03-04']);
         $this->pay(['amount' => '30000', 'reference' => 'IBFT-77', 'date' => '2026-03-10']);
         app(PaymentService::class)->savePayment(null, ['company_id' => $this->company->id, 'department_id' => $this->dept->id, 'method' => 'goods',
@@ -88,7 +90,7 @@ class DepartmentLoginTest extends TestCase
 
         $this->get('/department/ledger')->assertOk()
             ->assertSee('555111')->assertSee('Mall Road')->assertSee('01 Mar 2026')->assertSee('March release') // cheque details and notes
-            ->assertSee('HBL Current')->assertSee('UBL Current')->assertSee('IBFT-77')->assertSee('A4 paper')
+            ->assertSee('HBL')->assertSee('UBL ··4455')->assertSee('IBFT-77')->assertSee('A4 paper')
             ->assertDontSee('Al-Noor Traders')->assertDontSee('Al-Majeed Enterprises')->assertDontSee('Office Mart')->assertDontSee('777999');
 
         Volt::test('department.ledger')->set('from', '2026-03-06')->set('to', '2026-03-31')
@@ -139,7 +141,8 @@ class DepartmentLoginTest extends TestCase
             ->assertJsonPath('data.remaining', '102000.00')->assertJsonPath('data.cheques', '140000.00')->assertJsonPath('data.counts.cheques', 2);
         $ledger = $this->withToken($token)->getJson('/api/v1/department/ledger?from=2026-03-01')->assertOk()->json('data');
         $this->assertCount(4, $ledger['rows']);
-        $this->assertSame(['555111', 'Mall Road', 'HBL Current'], [$ledger['rows'][0]['cheque_number'], $ledger['rows'][0]['issuing_branch'], $ledger['rows'][0]['account']]);
+        $this->assertSame(['555111', 'Mall Road', 'HBL', 'March release'], [$ledger['rows'][0]['cheque_number'], $ledger['rows'][0]['issuing_branch'], $ledger['rows'][0]['account'], $ledger['rows'][0]['notes']]);
+        $this->assertSame('UBL ··4455', $ledger['rows'][1]['account']);
         $this->assertStringNotContainsString('Al-Noor', json_encode($ledger));
         $this->withToken($token)->get('/api/v1/department/ledger/pdf')->assertOk()->assertHeader('content-type', 'application/pdf');
 

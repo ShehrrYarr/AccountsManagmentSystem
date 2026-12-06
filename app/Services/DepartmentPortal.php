@@ -42,12 +42,13 @@ class DepartmentPortal
             Payment::class => ['account', 'goodsHead', 'goodsItem.unit'],
         ]);
 
+        $hidden = self::hiddenNames();
         $rows = [];
         $cheques = '0.00';
         $payments = '0.00';
         foreach ($s['rows'] as $r) {
             $t = $transactions->get($r['id']);
-            $row = $this->describe($t, $t?->source) + [
+            $row = self::scrub($this->describe($t, $t?->source), $hidden) + [
                 'id' => $r['id'],
                 'date' => $r['date'],
                 // From the department's side: cheques add to what remains, payments take from it.
@@ -145,13 +146,49 @@ class DepartmentPortal
         };
     }
 
-    /** "HBL Current", "Meezan Savings (Meezan Bank)" or "Cash": never whose account it is. */
+    /**
+     * "HBL ··1234" (the bank and the last 4 digits of the account number) or "Cash". Never the
+     * account's own name: admins often name accounts after the company ("Al-Noor HBL").
+     */
     public static function accountName(?Account $account): ?string
     {
         if (! $account) {
             return null;
         }
+        if ($account->isCash()) {
+            return 'Cash';
+        }
+        $digits = preg_replace('/\D/', '', (string) $account->account_number);
 
-        return $account->isCash() ? 'Cash' : $account->shortLabel();
+        return trim(($account->bank_name ?: 'Bank').($digits !== '' ? ' ··'.substr($digits, -4) : ''));
+    }
+
+    /** The admin's company and agent names, longest first: removed from anything a department sees. */
+    public static function hiddenNames(): array
+    {
+        return \App\Models\Company::withTrashed()->pluck('name')
+            ->merge(\App\Models\User::where('role', \App\Enums\UserRole::Agent)->pluck('name'))
+            ->map(fn ($n) => trim((string) $n))->filter(fn ($n) => mb_strlen($n) >= 3)
+            ->unique()->sortByDesc(fn ($n) => mb_strlen($n))->values()->all();
+    }
+
+    /** Take company / agent names out of the free text of one line (they can turn up in notes or references). */
+    public static function scrub(array $row, array $names): array
+    {
+        if (! $names) {
+            return $row;
+        }
+        foreach (['particulars', 'account', 'reference', 'notes', 'issuing_branch'] as $key) {
+            if (! is_string($row[$key] ?? null) || $row[$key] === '') {
+                continue;
+            }
+            $clean = str_ireplace($names, '', $row[$key]);
+            if ($clean !== $row[$key]) {
+                $clean = trim(preg_replace(['/\(\s*\)/', '/\s{2,}/'], ['', ' '], $clean), " \t-—–·,:;|/");
+                $row[$key] = $clean === '' ? null : $clean;
+            }
+        }
+
+        return $row;
     }
 }
