@@ -58,6 +58,17 @@
         </li>
     @endif
 
+    <li class="menu-title" role="presentation">Reports</li>
+    @if ($isAdmin)
+        {!! $item('reports.balance-sheet', 'ri-scales-3-line', 'Balance Sheet', 'reports.balance-sheet*') !!}
+    @endif
+    {!! $item('reports.cheques', 'ri-bank-card-line', 'Govt Cheques Report') !!}
+    {!! $item('reports.department-payments', 'ri-hand-coin-line', 'Department Payments Report') !!}
+    @if ($isAdmin)
+        {!! $item('reports.supplier-payments', 'ri-store-2-line', 'Supplier Payments Report', 'reports.supplier-payments*') !!}
+        {!! $item('reports.bank-statements', 'ri-file-list-3-line', 'Bank Statements', 'reports.bank-statements*') !!}
+    @endif
+
     <li class="menu-title" role="presentation">Money In</li>
     {!! $item('cheques.index', 'ri-bank-card-line', $isAdmin ? 'Govt Cheques' : 'My Govt Cheques') !!}
 

@@ -60,6 +60,15 @@ Route::middleware(['auth', 'active'])->group(function () {
         ->whereIn('kind', StatementService::KINDS)->whereNumber('id')->name('statements.print');
     Route::get('/statements/{kind}/{id}/pdf', [StatementController::class, 'pdf'])
         ->whereIn('kind', StatementService::KINDS)->whereNumber('id')->name('statements.pdf');
+    Route::get('/statements/{kind}/{id}/csv', [StatementController::class, 'csv'])
+        ->whereIn('kind', StatementService::KINDS)->whereNumber('id')->name('statements.csv');
+
+    // Reports: the admin sees all five; an agent the cheques and department payments they entered.
+    foreach (array_keys(\App\Services\ReportService::REPORTS) as $report) {
+        Route::view('/reports/'.$report, 'ams.reports.show', ['report' => $report])->name('reports.'.$report);
+    }
+    Route::get('/reports/{report}/{format}', [\App\Http\Controllers\ReportController::class, 'export'])
+        ->whereIn('report', array_keys(\App\Services\ReportService::REPORTS))->whereIn('format', ['print', 'pdf', 'csv'])->name('reports.export');
 
     // Private uploads (cheque scans, receipts); access is checked per file
     Route::get('/files/{type}/{id}', [FileController::class, 'show'])
@@ -98,6 +107,17 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::view('/taxes', 'ams.taxes.index')->name('taxes.index');
         Route::get('/taxes/{tax}', fn (\App\Models\Tax $tax) => view('ams.taxes.show', compact('tax')))->name('taxes.show');
         Route::view('/transactions', 'ams.transactions.index')->name('transactions.index');
+
+        // Reports: one department / supplier / account in detail
+        Route::get('/reports/balance-sheet/{department}', fn (Department $department) => view('ams.reports.statement', ['report' => 'balance-sheet', 'kind' => 'balance-sheet', 'subject' => $department]))
+            ->whereNumber('department')->name('reports.balance-sheet.department');
+        Route::get('/reports/supplier-payments/{supplier}', fn (Supplier $supplier) => view('ams.reports.statement', ['report' => 'supplier-payments', 'kind' => 'supplier', 'subject' => $supplier]))
+            ->whereNumber('supplier')->name('reports.supplier-payments.supplier');
+        Route::get('/reports/bank-statements/{account}', function (Account $account) {
+            abort_if($account->isAgentAccount(), 404);
+
+            return view('ams.reports.statement', ['report' => 'bank-statements', 'kind' => 'account', 'subject' => $account]);
+        })->withTrashed()->whereNumber('account')->name('reports.bank-statements.account');
 
 
         // Setup

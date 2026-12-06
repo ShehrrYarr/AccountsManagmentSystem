@@ -22,6 +22,7 @@ use Illuminate\Support\Carbon;
  *
  *   account     a bank account or cash in hand (cash statement): money in / out
  *   department  customer ledger: spent for them / cheques received, optionally for one company
+ *   balance-sheet  the same lines as the Balance Sheet report shows them: cheques − payments = remaining
  *   supplier    supplier ledger: purchased / paid, optionally for one company
  *   company     everything one company did, with its total cash + bank balance
  *   agent       agent ledger: advances (and opening amounts) / returns across all the agent's
@@ -32,13 +33,13 @@ use Illuminate\Support\Carbon;
  */
 class StatementService
 {
-    public const KINDS = ['account', 'department', 'supplier', 'company', 'agent'];
+    public const KINDS = ['account', 'department', 'balance-sheet', 'supplier', 'company', 'agent'];
 
     public function subject(string $kind, int $id): Account|Department|Supplier|Company|User
     {
         return match ($kind) {
             'account' => Account::withTrashed()->with(['company', 'agent'])->findOrFail($id),
-            'department' => Department::findOrFail($id),
+            'department', 'balance-sheet' => Department::findOrFail($id),
             'supplier' => Supplier::findOrFail($id),
             'company' => Company::withTrashed()->findOrFail($id),
             'agent' => User::where('role', UserRole::Agent)->findOrFail($id),
@@ -87,6 +88,15 @@ class StatementService
                 'name' => $subject->name,
                 'debit' => 'Spent for them', 'credit' => 'Cheques received', 'balance' => 'Balance', 'sign' => 1,
                 'note' => 'Positive balance = the department owes you. Negative = cheques received ahead of spending (you hold their money).',
+                'filter' => fn (Builder $q) => $q->where('journal_ledger_entries.ledger_account', LedgerAccount::Department->value)
+                    ->where('journal_ledger_entries.department_id', $id)
+                    ->tap(fn ($q) => Balances::forCompany($q, $companyId)),
+            ],
+            'balance-sheet' => [
+                'title' => 'Department Balance Sheet',
+                'name' => $subject->name,
+                'debit' => 'Payments', 'credit' => 'Cheques', 'balance' => 'Remaining', 'sign' => -1,
+                'note' => 'Remaining = cheques received − payments made for the department. Below zero: more was paid than their cheques (the department owes you).',
                 'filter' => fn (Builder $q) => $q->where('journal_ledger_entries.ledger_account', LedgerAccount::Department->value)
                     ->where('journal_ledger_entries.department_id', $id)
                     ->tap(fn ($q) => Balances::forCompany($q, $companyId)),
@@ -188,8 +198,8 @@ class StatementService
             'name' => $meta['name'],
             'labels' => ['debit' => $meta['debit'], 'credit' => $meta['credit'], 'balance' => $meta['balance']],
             'note' => $meta['note'],
-            'showCompany' => (in_array($kind, ['department', 'supplier', 'agent'], true) || $sharedCash) && $companyId === null,
-            'companyFilter' => in_array($kind, ['department', 'supplier', 'agent'], true) || $sharedCash,
+            'showCompany' => (in_array($kind, ['department', 'balance-sheet', 'supplier', 'agent'], true) || $sharedCash) && $companyId === null,
+            'companyFilter' => in_array($kind, ['department', 'balance-sheet', 'supplier', 'agent'], true) || $sharedCash,
             'showAmount' => $kind === 'company',
             'from' => $from,
             'to' => $to,

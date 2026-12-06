@@ -26,7 +26,7 @@ $statement = computed(fn () => abort_unless(StatementService::canView(auth()->us
 ));
 
 // Department and supplier ledgers also have a "no company" part: what the cash in hand paid.
-$companyOptions = computed(fn () => in_array($this->kind, ['department', 'supplier'], true)
+$companyOptions = computed(fn () => in_array($this->kind, ['department', 'balance-sheet', 'supplier'], true)
     ? [['value' => Balances::NONE, 'label' => 'No company (cash)'], ...Options::companies()]
     : Options::companies());
 
@@ -62,9 +62,12 @@ on(['transaction-updated' => function () {
         @php($q = array_filter(['company' => $companyId ?? $filterCompany, 'from' => $from, 'to' => $to], fn ($v) => $v !== null && $v !== ''))
         <a class="btn btn-sm btn-light" target="_blank" href="{{ route('statements.print', [$kind, $subjectId] + $q) }}"><i class="ri-printer-line me-1"></i>Print</a>
         <a class="btn btn-sm btn-danger" data-busy-ms="4000" href="{{ route('statements.pdf', [$kind, $subjectId] + $q) }}"><i class="ri-file-pdf-2-line me-1"></i>PDF</a>
+        <a class="btn btn-sm btn-success" data-busy-ms="3000" href="{{ route('statements.csv', [$kind, $subjectId] + $q) }}"><i class="ri-file-excel-2-line me-1"></i>Excel</a>
     </div>
 
     @php($s = $this->statement)
+    {{-- Money in / spent is green and out / received red; the balance sheet counts cheques as the good side. --}}
+    @php([$drClass, $crClass] = $kind === 'balance-sheet' ? ['text-danger', 'text-success'] : ['text-success', 'text-danger'])
     <div class="card-body p-0" wire:loading.class="ams-loading" wire:target="from,to,preset,filterCompany">
         <div class="table-responsive">
             <table class="table table-sm table-hover align-middle mb-0 ams-table">
@@ -97,8 +100,8 @@ on(['transaction-updated' => function () {
                             @if ($s['showCompany'])<td class="d-none d-md-table-cell">{{ $r['company'] }}</td>@endif
                             <td class="d-none d-lg-table-cell">{{ $r['reference'] }}</td>
                             @if ($s['showAmount'])<td class="money text-muted d-none d-lg-table-cell">{{ money($r['amount']) }}</td>@endif
-                            <td class="money text-success">{{ $r['debit'] ? money($r['debit']) : '' }}</td>
-                            <td class="money text-danger">{{ $r['credit'] ? money($r['credit']) : '' }}</td>
+                            <td class="money {{ $drClass }}">{{ $r['debit'] ? money($r['debit']) : '' }}</td>
+                            <td class="money {{ $crClass }}">{{ $r['credit'] ? money($r['credit']) : '' }}</td>
                             <td class="money fw-medium {{ Money::isNegative($r['balance']) ? 'text-danger' : '' }}">{{ money($r['balance']) }}</td>
                         </tr>
                     @empty
@@ -106,8 +109,8 @@ on(['transaction-updated' => function () {
                     @endforelse
                     <tr class="table-light fw-semibold">
                         <td colspan="{{ $span }}">Closing balance</td>
-                        <td class="money text-success">{{ money($s['totals']['debit']) }}</td>
-                        <td class="money text-danger">{{ money($s['totals']['credit']) }}</td>
+                        <td class="money {{ $drClass }}">{{ money($s['totals']['debit']) }}</td>
+                        <td class="money {{ $crClass }}">{{ money($s['totals']['credit']) }}</td>
                         <td class="money">{{ money($s['closing']) }}</td>
                     </tr>
                 </tbody>
