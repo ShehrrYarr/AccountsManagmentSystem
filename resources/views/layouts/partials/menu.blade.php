@@ -41,6 +41,23 @@
         </ul>
     </li>
 
+    @if ($isAdmin)
+        <li class="menu-title" role="presentation">Transfer Forms</li>
+        <li class="slide">
+            <a href="#!" class="side-menu__item" role="menuitem">
+                <span class="side_menu_icon"><i class="ri-arrow-left-right-line"></i></span>
+                <span class="side-menu__label">Transfer</span>
+                <i class="ri-arrow-down-s-line side-menu__angle"></i>
+            </a>
+            <ul class="slide-menu" role="menu">
+                {!! $sub('transfers.own', 'Cash & Bank') !!}
+                {!! $sub('transfers.intercompany', 'Between Companies') !!}
+                {!! $sub('transfers.advance', 'Advance to Agent') !!}
+                {!! $sub('transfers.return', 'Return from Agent') !!}
+            </ul>
+        </li>
+    @endif
+
     <li class="menu-title" role="presentation">Money In</li>
     {!! $item('cheques.index', 'ri-bank-card-line', $isAdmin ? 'Govt Cheques' : 'My Govt Cheques') !!}
 
@@ -58,7 +75,7 @@
         {!! $item('payments.index', 'ri-hand-coin-line', 'Department Payments') !!}
         {!! $item('supplier-payments.index', 'ri-store-2-line', 'Supplier Payments') !!}
         {!! $item('expenses.index', 'ri-receipt-line', 'Expenses', 'expenses.*') !!}
-        {!! $item('transfers.index', 'ri-arrow-left-right-line', 'Transfers', 'transfers.*') !!}
+        {!! $item('transfers.index', 'ri-arrow-left-right-line', 'Transfers') !!}
 
         <li class="menu-title" role="presentation">Ledgers</li>
         {!! $item('companies.index', 'ri-building-2-line', 'Companies', 'companies.*') !!}

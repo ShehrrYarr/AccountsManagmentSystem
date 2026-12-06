@@ -209,13 +209,13 @@ $delete = function (int $id) {
             <input type="date" class="form-control form-control-sm w-auto" wire:model.live="from" aria-label="From date">
             <input type="date" class="form-control form-control-sm w-auto" wire:model.live="to" aria-label="To date">
             <div class="ms-auto d-flex gap-2">
-                <button type="button" class="btn btn-sm btn-primary" wire:click="$dispatch('transfer-create', { mode: 'own' })"><i class="ri-arrow-left-right-line me-1"></i>Cash &amp; bank</button>
-                <button type="button" class="btn btn-sm btn-info" wire:click="$dispatch('transfer-create', { mode: 'intercompany' })"><i class="ri-building-2-line me-1"></i>Between companies</button>
+                <a href="{{ route('transfers.own') }}" class="btn btn-sm btn-primary"><i class="ri-arrow-left-right-line me-1"></i>Cash &amp; bank</a>
+                <a href="{{ route('transfers.intercompany') }}" class="btn btn-sm btn-info"><i class="ri-building-2-line me-1"></i>Between companies</a>
                 <div class="btn-group">
-                    <button type="button" class="btn btn-sm btn-success" wire:click="$dispatch('transfer-create', { mode: 'advance' })"><i class="ri-user-shared-line me-1"></i>Advance to agent</button>
+                    <a href="{{ route('transfers.advance') }}" class="btn btn-sm btn-success"><i class="ri-user-shared-line me-1"></i>Advance to agent</a>
                     <button type="button" class="btn btn-sm btn-success dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" aria-expanded="false"><span class="visually-hidden">More</span></button>
                     <ul class="dropdown-menu dropdown-menu-end">
-                        <li><button type="button" class="dropdown-item" wire:click="$dispatch('transfer-create', { mode: 'return' })"><i class="ri-user-received-line me-1"></i>Return from agent</button></li>
+                        <li><a href="{{ route('transfers.return') }}" class="dropdown-item"><i class="ri-user-received-line me-1"></i>Return from agent</a></li>
                     </ul>
                 </div>
             </div>
@@ -272,6 +272,16 @@ $delete = function (int $id) {
                     <input type="radio" class="btn-check" id="tr-ret" value="return" wire:model.live="mode">
                     <label class="btn btn-outline-success btn-sm" for="tr-ret"><i class="ri-user-received-line me-1"></i>Return from agent</label>
                 </div>
+                @unless ($recordId)
+                    @php($agentAccount = $mode === 'advance' ? $to_account_id : ($mode === 'return' ? $from_account_id : null))
+                    <div class="d-flex justify-content-end fs-12 mb-2">
+                        <a href="{{ route('transfers.'.$mode, array_filter([
+                            'company' => $mode !== 'own' ? $from_company_id : null,
+                            'account' => $mode === 'return' ? $to_account_id : $from_account_id,
+                            'agent' => $agentAccount ? \App\Models\Account::find($agentAccount)?->agent_id : $agentId,
+                        ])) }}"><i class="ri-external-link-line"></i> Open as full page</a>
+                    </div>
+                @endunless
                 <p class="fs-13 text-muted">
                     {{ match ($mode) {
                         'own' => 'Bank → admin cash in hand (the money leaves the company: "moved to cash"), cash in hand → a bank (it comes into that bank’s company), or bank to bank. The cash in hand belongs to no company.',

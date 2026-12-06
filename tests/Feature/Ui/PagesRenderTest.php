@@ -28,7 +28,7 @@ class PagesRenderTest extends TestCase
     public static function pages(): array
     {
         return [
-            ['/dashboard'], ['/approvals'], ['/cheques'], ['/cheques/deposit'], ['/payments'], ['/supplier-payments'], ['/supplier-payments/pay'], ['/taxes'], ['/goods-heads'], ['/expenses'], ['/transfers'],
+            ['/dashboard'], ['/approvals'], ['/cheques'], ['/cheques/deposit'], ['/payments'], ['/supplier-payments'], ['/supplier-payments/pay'], ['/taxes'], ['/goods-heads'], ['/expenses'], ['/transfers'], ['/transfers/cash-bank'], ['/transfers/between-companies'], ['/transfers/advance-to-agent'], ['/transfers/return-from-agent'],
             ['/companies'], ['/accounts'], ['/departments'], ['/suppliers'], ['/transactions'],
             ['/opening-balances'], ['/expense-categories'], ['/users'], ['/audit-log'], ['/profile'],
         ];

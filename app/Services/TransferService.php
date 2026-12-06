@@ -38,6 +38,40 @@ class TransferService
         return $this->post($transfer);
     }
 
+    /**
+     * Several transfers together, all or nothing (a Transfer Forms page's "Save all"). A row's own
+     * problem names it: field "rows.N.<field>"; not enough money in an account is checked once at
+     * the end, for the whole table (field "amount").
+     *
+     * @return list<Transfer>
+     */
+    public function saveMany(array $rows): array
+    {
+        return $this->ledger->batch(function () use ($rows) {
+            $saved = [];
+            foreach (array_values($rows) as $i => $row) {
+                try {
+                    $saved[] = $this->save(null, $row);
+                } catch (BusinessRuleException $e) {
+                    throw new BusinessRuleException($e->getMessage(), "rows.{$i}.".($e->field ?? 'amount'));
+                }
+            }
+
+            return $saved;
+        });
+    }
+
+    /** Would these rows save together? Runs saveMany and rolls it back (the page's "Add to table"). */
+    public function checkMany(array $rows): void
+    {
+        DB::beginTransaction();
+        try {
+            $this->saveMany($rows);
+        } finally {
+            DB::rollBack();
+        }
+    }
+
     public function delete(Transfer $transfer): void
     {
         $this->ledger->remove($transfer);

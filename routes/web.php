@@ -74,6 +74,11 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::view('/supplier-payments/pay', 'ams.supplier-payments.create')->name('supplier-payments.create');
         Route::view('/expenses', 'ams.expenses.index')->name('expenses.index');
         Route::view('/transfers', 'ams.transfers.index')->name('transfers.index');
+        // Transfer Forms: one batch page per kind of transfer (route name = transfers.<mode>)
+        Route::view('/transfers/cash-bank', 'ams.transfers.batch', ['mode' => 'own'])->name('transfers.own');
+        Route::view('/transfers/between-companies', 'ams.transfers.batch', ['mode' => 'intercompany'])->name('transfers.intercompany');
+        Route::view('/transfers/advance-to-agent', 'ams.transfers.batch', ['mode' => 'advance'])->name('transfers.advance');
+        Route::view('/transfers/return-from-agent', 'ams.transfers.batch', ['mode' => 'return'])->name('transfers.return');
 
         // Ledgers & statements
         Route::view('/companies', 'ams.companies.index')->name('companies.index');
