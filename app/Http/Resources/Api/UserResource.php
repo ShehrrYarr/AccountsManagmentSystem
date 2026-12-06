@@ -17,6 +17,8 @@ class UserResource extends ApiResource
             'role' => $this->role?->value,
             'is_admin' => $this->isAdmin(),
             'is_agent' => $this->isAgent(),
+            'is_department' => $this->isDepartment(),
+            'department' => $this->department_id ? ['id' => $this->department_id, 'name' => $this->department?->name] : null,
             'is_active' => (bool) $this->is_active,
             'initials' => $this->initials(),
             'last_login_at' => $this->last_login_at?->toIso8601String(),

@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Enums\UserRole;
 use App\Models\Concerns\Auditable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
@@ -19,7 +20,7 @@ class User extends Authenticatable
     {
         // Deactivating someone (or taking their AMS role away) signs out every app device they use.
         static::updated(function (User $user) {
-            if ($user->wasChanged(['is_active', 'role']) && (! $user->is_active || ! ($user->isAdmin() || $user->isAgent()))) {
+            if ($user->wasChanged(['is_active', 'role']) && (! $user->is_active || ! $user->hasAccess())) {
                 $user->tokens()->delete();
             }
         });
@@ -31,6 +32,7 @@ class User extends Authenticatable
         'phone',
         'password',
         'role',
+        'department_id',
         'is_active',
         'last_login_at',
     ];
@@ -61,6 +63,24 @@ class User extends Authenticatable
     public function isAgent(): bool
     {
         return $this->role === UserRole::Agent;
+    }
+
+    /** A department's own login: sees only that department's ledger (read only). */
+    public function isDepartment(): bool
+    {
+        return $this->role === UserRole::Department;
+    }
+
+    /** Has a role in AMS (a department login also needs its department). */
+    public function hasAccess(): bool
+    {
+        return $this->isAdmin() || $this->isAgent() || ($this->isDepartment() && $this->department_id !== null);
+    }
+
+    /** The department a department login belongs to. */
+    public function department(): BelongsTo
+    {
+        return $this->belongsTo(Department::class);
     }
 
     /** An agent's own cash in hand and bank accounts. */

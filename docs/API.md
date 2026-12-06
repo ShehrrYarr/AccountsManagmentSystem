@@ -6,7 +6,8 @@ business rules** (the services in `app/Services`), so the app and the website al
 - **Base URL:** `http://23.230.253.206/ams/api/v1` (local: `http://127.0.0.1:8000/api/v1`)
 - **Format:** JSON in, JSON out. Send `Accept: application/json`. Use `multipart/form-data` when
   attaching a picture or receipt.
-- **Users:** the admin and agents, same logins as the website. Each sees what their role allows.
+- **Users:** the admin, agents and department logins, same logins as the website. Each sees what their role allows.
+  A department login may only call `/auth/*` and `/department/*` (everything else answers 403).
   Admin-only endpoints answer **403** to agents.
 - Code: `routes/api.php`, `app/Http/Controllers/Api/V1`, `app/Http/Resources/Api`. Tests:
   `tests/Feature/Api/ApiTest.php`.
@@ -54,7 +55,7 @@ Then send `Authorization: Bearer <token>` on every request. Store the token in s
 
 | Method | Path | |
 |---|---|---|
-| GET | `/auth/me` | the signed-in user (`role`, `is_admin`, `is_agent`…) |
+| GET | `/auth/me` | the signed-in user (`role`, `is_admin`, `is_agent`, `is_department`, `department {id, name}`…) |
 | POST | `/auth/logout` | sign this device out |
 | GET | `/auth/devices` | my devices (`current: true` marks this one) |
 | DELETE | `/auth/devices/{id}` | sign one of my devices out |
@@ -212,7 +213,7 @@ The company is never sent: it follows from the account.
 | `/departments`, `/suppliers`, `/expense-categories`, `/taxes` (GET, POST, GET/PATCH/DELETE `/{id}`) | admin | lists add balances (`spent/received/balance`; `purchased/paid/owed`; taxes: `paid`, `times_paid`, also `?from=&to=`), `?company_id=` (id or `none`); show adds `by_company[]` (company `null` = no company). Delete of something with history **deactivates** it (`result: "deactivated"`) |
 | `/opening-balances` (GET, POST, PATCH/DELETE `/{id}`) | admin | `party`*: `cash` (admin cash, no company, one only) · `department` (`company_id`, `department_id`; amount > 0 owes you, < 0 you hold) · `supplier` (`company_id`, `supplier_id`) · `agent` (`company_id`, `account_id` agent's account). `amount`*, `date`*, `notes` |
 | `/deal-closings` (GET, POST, PATCH/DELETE `/{id}`) | admin | `company_id`* (or `none`), `department_id`*, `date`*, `notes` — the department's leftover balance becomes profit / loss |
-| `/users` (GET, POST, GET/PATCH `/{id}`) | admin | `name`*, `email`*, `phone`, `role`* (`admin`/`agent`), `is_active`, `password` + `password_confirmation` (new users; optional when editing). `is_active=false` deactivates and signs out every device. Nobody can demote / deactivate themselves |
+| `/users` (GET, POST, GET/PATCH `/{id}`) | admin | `name`*, `email`*, `phone`, `role`* (`admin`/`agent`/`department`), `department_id` (required for `department`; one login per department; a department login can't change role, nor can an admin / agent become one), `is_active`, `password` + `password_confirmation` (new users; optional when editing). `is_active=false` deactivates and signs out every device. Nobody can demote / deactivate themselves |
 | `/users/{id}/devices`, DELETE `/users/{id}/devices/{deviceId}` | admin | see and sign out a user's devices |
 
 ---
@@ -226,6 +227,19 @@ The company is never sent: it follows from the account.
 | GET | `/transactions` | admin | the journal: `type`, `status` (`posted` default / `void` / `all`), `company_id`, `account_id`, `department_id`, `search`, `from`, `to`, `with_lines=1` |
 | GET | `/transactions/{id}` | admin | with its debit / credit `lines[]` |
 | GET | `/audit-log` | admin | `user_id`, `type` (e.g. `cheque`), `event`, `from`, `to` |
+
+### Department logins (read only)
+
+Their own department only, across all companies together; company names, suppliers and agents are never included.
+
+| Method | Path | |
+|---|---|---|
+| GET | `/department` | home screen: `department {id, name, code, city}, remaining, cheques, payments, counts {cheques, payments}, this_month {cheques, payments, counts}, last_entry_date, latest[]` (newest 10) |
+| GET | `/department/ledger` | `from`, `to`. Returns `department, from, to, opening, cheques, payments, counts, closing, rows[]` |
+| GET | `/department/ledger/pdf` | `from`, `to`: the same ledger as a PDF |
+
+A row: `{id, date, kind (cheque / payment / opening / settled), type, particulars, cheque_number, issuing_branch, cheque_date, account (bank name or "Cash"), reference, notes, cheque, payment, remaining}`.
+Remaining = cheques − payments; below zero, more was paid for the department than its cheques.
 
 ## 12. Pictures and receipts
 

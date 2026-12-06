@@ -10,17 +10,23 @@ use Illuminate\Support\Facades\Route;
 |--------------------------------------------------------------------------
 | Sign in with POST auth/login, then send "Authorization: Bearer <token>" on every request.
 | Writes may carry an "Idempotency-Key" header so a replayed offline entry is saved once.
-| Reference: docs/API.md. Admin-only endpoints answer 403 to agents.
+| Reference: docs/API.md. Admin-only endpoints answer 403 to agents. A department login may only
+| call auth/* and department/* (RestrictDepartmentLogins).
 */
 Route::prefix('v1')->name('api.')->group(function () {
     Route::post('auth/login', [V1\AuthController::class, 'login'])->middleware('throttle:10,1')->name('login');
 
-    Route::middleware(['auth:sanctum', 'api.active', 'throttle:240,1', 'idempotent'])->group(function () {
+    Route::middleware(['auth:sanctum', 'api.active', 'department.scope', 'throttle:240,1', 'idempotent'])->group(function () {
         // Signed-in user and devices
         Route::get('auth/me', [V1\AuthController::class, 'me']);
         Route::post('auth/logout', [V1\AuthController::class, 'logout']);
         Route::get('auth/devices', [V1\AuthController::class, 'devices']);
         Route::delete('auth/devices/{device}', [V1\AuthController::class, 'revokeDevice'])->whereNumber('device');
+
+        // Department logins: their own department's home screen and ledger (read only)
+        Route::get('department', [V1\DepartmentController::class, 'dashboard'])->name('department.dashboard');
+        Route::get('department/ledger', [V1\DepartmentController::class, 'ledger'])->name('department.ledger');
+        Route::get('department/ledger/pdf', [V1\DepartmentController::class, 'ledgerPdf'])->name('department.ledger.pdf');
 
         // Pickers (cache on the phone), home screen, bell
         Route::get('lookups', [V1\LookupController::class, 'index']);

@@ -8,12 +8,14 @@ enum UserRole: string
 
     case Admin = 'admin';
     case Agent = 'agent';
+    case Department = 'department';
 
     public function label(): string
     {
         return match ($this) {
             self::Admin => 'Administrator',
             self::Agent => 'Agent',
+            self::Department => 'Department',
         };
     }
 }

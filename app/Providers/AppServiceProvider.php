@@ -58,8 +58,9 @@ class AppServiceProvider extends ServiceProvider
         Paginator::useBootstrapFive();
 
         Gate::define('admin', fn (User $user) => $user->isAdmin());
+        Gate::define('department', fn (User $user) => $user->isDepartment() && $user->department_id !== null);
 
         // Re-apply "active user" checks on every Livewire update request, not just page loads.
-        \Livewire\Livewire::addPersistentMiddleware([\App\Http\Middleware\EnsureUserIsActive::class]);
+        \Livewire\Livewire::addPersistentMiddleware([\App\Http\Middleware\EnsureUserIsActive::class, \App\Http\Middleware\RestrictDepartmentLogins::class]);
     }
 }

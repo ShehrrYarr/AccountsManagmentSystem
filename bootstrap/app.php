@@ -17,6 +17,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'active' => \App\Http\Middleware\EnsureUserIsActive::class,
             'api.active' => \App\Http\Middleware\EnsureApiUserIsActive::class,
+            'department.scope' => \App\Http\Middleware\RestrictDepartmentLogins::class,
             'idempotent' => \App\Http\Middleware\IdempotentRequest::class,
         ]);
         $middleware->redirectGuestsTo(fn (Request $request) => $request->is('api/*') ? null : route('login'));

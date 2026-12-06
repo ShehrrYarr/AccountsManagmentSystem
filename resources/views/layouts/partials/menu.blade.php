@@ -19,6 +19,14 @@
     $pending = $isAdmin ? \App\Models\ChequeChangeRequest::pending()->count() + \App\Models\PaymentChangeRequest::pending()->count() + \App\Models\Transfer::pending()->count() : 0;
 @endphp
 <ul class="main-menu" id="all-menu-items" role="menu">
+    @if (auth()->user()?->isDepartment())
+        {{-- A department's own login: its dashboard and ledger only. --}}
+        <li class="menu-title" role="presentation">{{ \Illuminate\Support\Str::limit(auth()->user()->department?->name ?? 'Department', 28) }}</li>
+        {!! $item('department.dashboard', 'ri-dashboard-3-line', 'Dashboard') !!}
+        {!! $item('department.ledger', 'ri-book-open-line', 'Ledger') !!}
+        <li class="menu-title" role="presentation">Account</li>
+        {!! $item('profile', 'ri-user-settings-line', 'My Profile') !!}
+    @else
     @if ($isAdmin)
         <li class="menu-title" role="presentation">Overview</li>
         {!! $item('dashboard', 'ri-dashboard-3-line', 'Dashboard') !!}
@@ -105,5 +113,6 @@
         <li class="menu-title" role="presentation">Administration</li>
         {!! $item('users.index', 'ri-team-line', 'Users & Agents', 'users.*') !!}
         {!! $item('audit.index', 'ri-history-line', 'Audit Log', 'audit.*') !!}
+    @endif
     @endif
 </ul>

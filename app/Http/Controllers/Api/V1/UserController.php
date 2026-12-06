@@ -12,7 +12,7 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
 
 /**
- * Admin: users & agents, and the app devices each one is signed in on. Deactivating a user signs
+ * Admin: users, agents and department logins, and the app devices each one is signed in on. Deactivating a user signs
  * out all their devices; one device can also be signed out on its own (e.g. a lost phone).
  */
 class UserController extends ApiController
@@ -22,7 +22,7 @@ class UserController extends ApiController
     public function index(Request $request): JsonResponse
     {
         $this->requireAdmin($request);
-        $users = User::whereIn('role', [UserRole::Admin, UserRole::Agent])
+        $users = User::whereIn('role', UserRole::cases())->with('department')
             ->when($request->query('role'), fn ($q, $r) => $q->where('role', $r))
             ->withCount(['cheques', 'agentAccounts', 'tokens'])->orderBy('role')->orderBy('name')->get()
             ->map(fn (User $u) => (new UserResource($u))->toArray($request) + [
@@ -55,7 +55,7 @@ class UserController extends ApiController
     {
         $this->requireAdmin($request);
         $u = User::findOrFail($user);
-        $data = array_merge($u->only(['name', 'email', 'phone', 'is_active']) + ['role' => $u->role->value], $request->validate($this->rules($u->id, partial: true)));
+        $data = array_merge($u->only(['name', 'email', 'phone', 'department_id', 'is_active']) + ['role' => $u->role->value], $request->validate($this->rules($u->id, partial: true)));
 
         return new UserResource($this->directory->saveUser($u, $data, $request->user()));
     }
@@ -81,7 +81,9 @@ class UserController extends ApiController
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($ignore)],
             'phone' => ['nullable', 'string', 'max:30'],
-            'role' => ['required', Rule::in([UserRole::Admin->value, UserRole::Agent->value])],
+            'role' => ['required', Rule::in(array_column(UserRole::cases(), 'value'))],
+            // A department login: the one department it is for (each department has one login).
+            'department_id' => ['nullable', 'required_if:role,department', 'integer', Rule::exists('departments', 'id'), Rule::unique('users', 'department_id')->ignore($ignore)],
             'is_active' => ['boolean'],
             'password' => [$ignore ? 'nullable' : 'required', 'confirmed', Password::defaults()],
         ];

@@ -16,7 +16,7 @@ class EnsureApiUserIsActive
     {
         $user = $request->user();
 
-        if ($user && (! $user->is_active || ! ($user->isAdmin() || $user->isAgent()))) {
+        if ($user && (! $user->is_active || ! $user->hasAccess())) {
             $user->currentAccessToken()?->delete();
 
             return response()->json(['message' => $user->is_active

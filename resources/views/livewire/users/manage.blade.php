@@ -5,10 +5,13 @@
  *   Administrator: full access.
  *   Agent: works on the admin's behalf; enters govt cheques (sees only their own), keeps their
  *          own cash in hand (created automatically) and bank accounts.
+ *   Department: a department's own login (one per department); sees only that department's
+ *          ledger, read only, and can download it.
  */
 
 use App\Enums\UserRole;
 use App\Livewire\Concerns\InteractsWithUi;
+use App\Models\Department;
 use App\Models\User;
 use App\Services\MasterDataService;
 use Illuminate\Validation\Rule;
@@ -21,19 +24,32 @@ uses([InteractsWithUi::class]);
 mount(fn () => abort_unless(auth()->user()->isAdmin(), 403));
 
 state(['userId' => null, 'devicesFor' => null])->locked();
-state(['name' => '', 'email' => '', 'phone' => '', 'role' => 'admin', 'is_active' => true, 'password' => '', 'password_confirmation' => '']);
+state(['name' => '', 'email' => '', 'phone' => '', 'role' => 'admin', 'department_id' => '', 'is_active' => true, 'password' => '', 'password_confirmation' => '']);
 
 rules(fn () => [
     'name' => ['required', 'string', 'max:255'],
     'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($this->userId)],
     'phone' => ['nullable', 'string', 'max:30'],
-    'role' => ['required', Rule::in([UserRole::Admin->value, UserRole::Agent->value])],
+    'role' => ['required', Rule::in(array_column(UserRole::cases(), 'value'))],
+    'department_id' => ['nullable', 'required_if:role,department', 'integer', Rule::exists('departments', 'id'),
+        Rule::unique('users', 'department_id')->ignore($this->userId)],
     'is_active' => ['boolean'],
     'password' => [$this->userId ? 'nullable' : 'required', 'confirmed', Password::defaults()],
 ]);
 
-$users = computed(fn () => User::query()->whereIn('role', [UserRole::Admin, UserRole::Agent])
+$users = computed(fn () => User::query()->whereIn('role', UserRole::cases())->with('department')
     ->withCount(['cheques', 'agentAccounts', 'tokens'])->orderBy('role')->orderBy('name')->get());
+
+// Departments that can get a login: active ones without one yet (and this login's own).
+$departmentOptions = computed(function () {
+    $own = $this->userId ? User::find($this->userId)?->department_id : null;
+    $taken = User::whereNotNull('department_id')->when($own, fn ($q) => $q->where('department_id', '!=', $own))->pluck('department_id');
+
+    return Department::query()
+        ->where(fn ($q) => $q->where('is_active', true)->when($own, fn ($q) => $q->orWhere('id', $own)))
+        ->whereNotIn('id', $taken)->orderBy('name')->get(['id', 'name', 'city'])
+        ->map(fn ($d) => ['value' => $d->id, 'label' => $d->name, 'hint' => $d->city])->all();
+});
 
 // The mobile app devices a user is signed in on.
 $devices = computed(fn () => $this->devicesFor ? User::find($this->devicesFor)?->tokens()->latest('last_used_at')->latest('id')->get() ?? collect() : collect());
@@ -60,8 +76,9 @@ $signOutAll = function () {
 
 $create = function (string $role = 'agent') {
     $this->resetErrorBag();
-    $this->fill(['name' => '', 'email' => '', 'phone' => '', 'role' => $role === 'admin' ? 'admin' : 'agent', 'is_active' => true, 'password' => '', 'password_confirmation' => '']);
+    $this->fill(['name' => '', 'email' => '', 'phone' => '', 'role' => in_array($role, ['admin', 'department'], true) ? $role : 'agent', 'department_id' => '', 'is_active' => true, 'password' => '', 'password_confirmation' => '']);
     $this->userId = null;
+    unset($this->departmentOptions);
     $this->showModal('userModal');
 };
 
@@ -69,12 +86,16 @@ $edit = function (int $id) {
     $this->resetErrorBag();
     $u = User::findOrFail($id);
     $this->userId = $u->id;
-    $this->fill($u->only(['name', 'email', 'phone', 'is_active']) + ['role' => $u->role->value, 'password' => '', 'password_confirmation' => '']);
+    $this->fill($u->only(['name', 'email', 'phone', 'is_active']) + ['role' => $u->role->value, 'department_id' => $u->department_id ?? '', 'password' => '', 'password_confirmation' => '']);
+    unset($this->departmentOptions);
     $this->showModal('userModal');
 };
 
 $save = function () {
-    $data = $this->validate();
+    $data = $this->validate(null, [
+        'department_id.required_if' => 'Choose the department this login is for.',
+        'department_id.unique' => 'This department already has a login. A department can have only one.',
+    ]);
 
     // Nobody can demote or deactivate themselves; every agent gets a cash in hand.
     $user = $this->attempt(fn () => app(\App\Services\DirectoryService::class)->saveUser($this->userId ? User::findOrFail($this->userId) : null, $data, auth()->user()));
@@ -102,6 +123,7 @@ $toggleActive = function (int $id) {
         <div class="card-header d-flex align-items-center">
             <h5 class="card-title mb-0 me-auto">Users &amp; Agents</h5>
             <button type="button" class="btn btn-sm btn-light" wire:click="create('admin')"><i class="ri-shield-user-line me-1"></i>New Administrator</button>
+            <button type="button" class="btn btn-sm btn-light ms-2" wire:click="create('department')"><i class="ri-government-line me-1"></i>New Department Login</button>
             <button type="button" class="btn btn-sm btn-primary ms-2" wire:click="create('agent')"><i class="ri-user-add-line me-1"></i>New Agent</button>
         </div>
         <div class="card-body p-0">
@@ -120,12 +142,14 @@ $toggleActive = function (int $id) {
                                 </td>
                                 <td class="fs-13">{{ $u->email }}</td>
                                 <td>
-                                    <span class="badge {{ $u->isAdmin() ? 'bg-primary-subtle text-primary' : 'bg-info-subtle text-info' }}">{{ $u->role->label() }}</span>
+                                    <span class="badge {{ $u->isAdmin() ? 'bg-primary-subtle text-primary' : ($u->isDepartment() ? 'bg-warning-subtle text-warning' : 'bg-info-subtle text-info') }}">{{ $u->role->label() }}</span>
                                     @if ($u->isAgent())
                                         <div class="fs-11 text-muted">{{ $u->agent_accounts_count }} {{ \Illuminate\Support\Str::plural('account', $u->agent_accounts_count) }}</div>
+                                    @elseif ($u->isDepartment())
+                                        <div class="fs-11"><a class="text-muted" href="{{ route('departments.show', $u->department_id) }}">{{ $u->department?->name }}</a></div>
                                     @endif
                                 </td>
-                                <td class="d-none d-md-table-cell fs-13">{{ $u->cheques_count }}</td>
+                                <td class="d-none d-md-table-cell fs-13">{{ $u->isDepartment() ? '—' : $u->cheques_count }}</td>
                                 <td><span class="badge {{ $u->is_active ? 'bg-success-subtle text-success' : 'bg-secondary-subtle text-secondary' }}">{{ $u->is_active ? 'Active' : 'Inactive' }}</span></td>
                                 <td class="d-none d-md-table-cell fs-13">{{ $u->last_login_at?->diffForHumans() ?? 'Never' }}</td>
                                 <td class="d-none d-md-table-cell fs-13">
@@ -154,7 +178,7 @@ $toggleActive = function (int $id) {
             </div>
         </div>
         <div class="card-footer fs-13 text-muted">
-            Administrators have full access. Agents enter govt cheques and department payments (and see only their own), keep their own cash in hand and bank accounts, and send money back; their edits and deletes need your approval. Deactivating someone also signs them out of the mobile app.
+            Administrators have full access. Agents enter govt cheques and department payments (and see only their own), keep their own cash in hand and bank accounts, and send money back; their edits and deletes need your approval. A department login sees only its own department's ledger (cheques, payments and what remains, without your company names) and can print or download it; each department can have one. Deactivating someone also signs them out of the mobile app.
         </div>
     </div>
 
@@ -185,12 +209,14 @@ $toggleActive = function (int $id) {
         </div>
     </x-modal>
 
-    <x-modal id="userModal" :title="($userId ? 'Edit ' : 'New ').($role === 'agent' ? 'Agent' : 'Administrator')" icon="ri-user-settings-line" size="md">
+    @php($roleName = match ($role) { 'agent' => 'Agent', 'department' => 'Department Login', default => 'Administrator' })
+    @php($editingDepartment = $userId && $role === 'department')
+    <x-modal id="userModal" :title="($userId ? 'Edit ' : 'New ').$roleName" icon="ri-user-settings-line" size="md">
         <form wire:submit="save">
             <div class="modal-body">
                 <div class="row g-3">
                     <div class="col-12">
-                        <label class="form-label">Full name <span class="text-danger">*</span></label>
+                        <label class="form-label">{{ $role === 'department' ? 'Name (person or office)' : 'Full name' }} <span class="text-danger">*</span></label>
                         <input type="text" class="form-control @error('name') is-invalid @enderror" wire:model="name">
                         @error('name') <div class="invalid-feedback">{{ $message }}</div> @enderror
                     </div>
@@ -205,9 +231,10 @@ $toggleActive = function (int $id) {
                     </div>
                     <div class="col-md-6">
                         <label class="form-label">Role</label>
-                        <select class="form-select @error('role') is-invalid @enderror" wire:model.live="role" @disabled($userId === auth()->id())>
+                        <select class="form-select @error('role') is-invalid @enderror" wire:model.live="role" @disabled($userId === auth()->id() || $editingDepartment)>
                             <option value="agent">Agent</option>
                             <option value="admin">Administrator</option>
+                            @if (! $userId || $editingDepartment)<option value="department">Department</option>@endif
                         </select>
                         @error('role') <div class="invalid-feedback">{{ $message }}</div> @enderror
                     </div>
@@ -217,6 +244,14 @@ $toggleActive = function (int $id) {
                             <label class="form-check-label" for="user-active">Active</label>
                         </div>
                     </div>
+                    @if ($role === 'department')
+                        <div class="col-12">
+                            <label class="form-label">Department <span class="text-danger">*</span></label>
+                            <x-searchable-select wire:model="department_id" :options="$this->departmentOptions" placeholder="Choose the department" :invalid="$errors->has('department_id')" :clearable="false" />
+                            @error('department_id') <div class="invalid-feedback d-block">{{ $message }}</div> @enderror
+                            <div class="form-text">This login sees only this department's ledger. A department can have one login; departments that already have one aren't listed.</div>
+                        </div>
+                    @endif
                     <div class="col-md-6">
                         <label class="form-label">{{ $userId ? 'New password' : 'Password' }} @unless ($userId)<span class="text-danger">*</span>@endunless</label>
                         <input type="password" class="form-control @error('password') is-invalid @enderror" wire:model="password" autocomplete="new-password">
@@ -232,7 +267,7 @@ $toggleActive = function (int $id) {
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>
-                <button type="submit" class="btn btn-primary">Save {{ $role === 'agent' ? 'agent' : 'administrator' }}</button>
+                <button type="submit" class="btn btn-primary">Save {{ strtolower($roleName) }}</button>
             </div>
         </form>
     </x-modal>

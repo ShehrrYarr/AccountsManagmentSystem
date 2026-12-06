@@ -57,7 +57,7 @@ $changePassword = function () {
                         <label class="form-label">Phone</label>
                         <input class="form-control" wire:model="phone">
                     </div>
-                    <div class="fs-13 text-muted">Role: {{ auth()->user()->role->label() }}</div>
+                    <div class="fs-13 text-muted">Role: {{ auth()->user()->role->label() }}@if (auth()->user()->isDepartment()) · {{ auth()->user()->department?->name }}@endif</div>
                 </div>
                 <div class="card-footer text-end"><button class="btn btn-primary" type="submit">Save profile</button></div>
             </form>

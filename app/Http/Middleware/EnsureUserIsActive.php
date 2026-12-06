@@ -8,8 +8,8 @@ use Illuminate\Support\Facades\Auth;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Signs out users who were deactivated or who have no role in AMS (only administrators and
- * agents may sign in).
+ * Signs out users who were deactivated or who have no role in AMS (administrators, agents and
+ * department logins may sign in).
  */
 class EnsureUserIsActive
 {
@@ -17,7 +17,7 @@ class EnsureUserIsActive
     {
         $user = $request->user();
 
-        if ($user && (! $user->is_active || ! ($user->isAdmin() || $user->isAgent()))) {
+        if ($user && (! $user->is_active || ! $user->hasAccess())) {
             Auth::guard('web')->logout();
             $request->session()->invalidate();
             $request->session()->regenerateToken();

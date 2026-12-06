@@ -32,7 +32,7 @@ class AuthController extends ApiController
         if (! $user->is_active) {
             throw ValidationException::withMessages(['email' => 'Your account has been deactivated.']);
         }
-        if (! ($user->isAdmin() || $user->isAgent())) {
+        if (! $user->hasAccess()) {
             throw ValidationException::withMessages(['email' => 'Your account has no access. Please ask an administrator.']);
         }
 
