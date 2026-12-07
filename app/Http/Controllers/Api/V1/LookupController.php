@@ -58,7 +58,7 @@ class LookupController extends ApiController
             'departments' => Department::query()->tap($active)->orderBy('name')->get(['id', 'name', 'city', 'is_active']),
             'suppliers' => Supplier::query()->tap($active)->orderBy('name')->get(['id', 'name', 'phone', 'is_active']),
             'expense_categories' => $admin ? ExpenseCategory::query()->tap($active)->orderBy('name')->get(['id', 'name', 'is_active']) : [],
-            'taxes' => \App\Models\Tax::query()->tap($active)->orderBy('name')->get(['id', 'name', 'rate', 'is_active']),
+            'taxes' => \App\Models\Tax::query()->tap($active)->orderBy('name')->get(['id', 'name', 'is_active']),
             // Goods: heads, their items (each with its unit) and the units list (admin only).
             'goods_heads' => $admin ? \App\Models\GoodsHead::query()->tap($active)->orderBy('name')->get(['id', 'name', 'is_active']) : [],
             'goods_items' => $admin ? \App\Models\GoodsItem::query()->tap($active)->with('unit:id,name')->orderBy('name')->get(['id', 'goods_head_id', 'unit_id', 'name', 'is_active'])

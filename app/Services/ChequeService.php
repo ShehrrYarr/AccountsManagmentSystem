@@ -5,8 +5,6 @@ namespace App\Services;
 use App\Enums\AccountType;
 use App\Exceptions\BusinessRuleException;
 use App\Models\Cheque;
-use App\Models\PaymentTax;
-use App\Models\Tax;
 use App\Models\User;
 use App\Services\Concerns\ChecksDocuments;
 use App\Support\Money;
@@ -17,9 +15,6 @@ use Illuminate\Support\Carbon;
  * Government cheques: entering a cheque deposits it (one step) into the same company's bank.
  * The deposit date is the day it is saved (unless given, e.g. by the demo seeder); an edit
  * keeps the original date. Govt cheques don't bounce; mistakes are fixed by editing or deleting.
- *
- * Taxes paid to the govt on a cheque are added afterwards (saveTaxes), each as a % of the cheque;
- * when the cheque amount is edited, taxes with a rate are worked out again.
  */
 class ChequeService
 {
@@ -36,74 +31,7 @@ class ChequeService
     {
         $cheque = $this->prepare($cheque, $data, $by);
 
-        return $this->ledger->batch(function () use ($cheque) {
-            if ($cheque->exists && $cheque->isDirty('amount')) {
-                foreach ($cheque->taxes()->whereNotNull('rate')->get() as $tax) {
-                    $tax->update(['amount' => Money::percent($cheque->amount, $tax->rate)]);
-                }
-            }
-
-            return $this->ledger->record($cheque);
-        });
-    }
-
-    /**
-     * Replace the taxes taken from a cheque. Each line: tax_id, rate (% of the cheque, optional)
-     * and amount (worked out from the rate when left blank). An empty list removes them all.
-     *
-     * @param  array<int, array{tax_id?: mixed, rate?: mixed, amount?: mixed}>  $lines
-     */
-    public function saveTaxes(Cheque $cheque, array $lines): Cheque
-    {
-        $clean = [];
-        foreach (array_values($lines) as $i => $line) {
-            $taxId = (int) ($line['tax_id'] ?? 0);
-            $rate = $line['rate'] ?? null;
-            $amount = $line['amount'] ?? null;
-            if (! $taxId && blank($rate) && blank($amount)) {
-                continue; // an empty row
-            }
-            if (! $taxId) {
-                throw new BusinessRuleException('Choose the tax.', "taxes.{$i}.tax_id");
-            }
-            if (isset($clean[$taxId])) {
-                throw new BusinessRuleException('The same tax is listed twice.', "taxes.{$i}.tax_id");
-            }
-            if (filled($rate) && (! is_numeric($rate) || (float) $rate <= 0 || (float) $rate >= 100)) {
-                throw new BusinessRuleException('The % must be more than 0 and less than 100.', "taxes.{$i}.rate");
-            }
-            if (blank($amount) && filled($rate)) {
-                $amount = Money::percent($cheque->amount, $rate);
-            }
-            if (! is_numeric($amount) || ! Money::isPositive($amount)) {
-                throw new BusinessRuleException('Enter the tax % or amount.', "taxes.{$i}.amount");
-            }
-            $clean[$taxId] = ['tax_id' => $taxId, 'rate' => filled($rate) ? Money::of($rate) : null, 'amount' => Money::of($amount)];
-        }
-
-        $had = $cheque->taxes()->pluck('tax_id')->all();
-        $taxes = Tax::whereKey(array_keys($clean))->get()->keyBy('id');
-        foreach (array_keys($clean) as $taxId) {
-            $tax = $taxes->get($taxId);
-            if (! $tax) {
-                throw new BusinessRuleException('That tax no longer exists.', 'taxes');
-            }
-            if (! $tax->is_active && ! in_array($taxId, $had)) {
-                throw new BusinessRuleException("{$tax->name} is turned off.", 'taxes');
-            }
-        }
-
-        $this->assertTaxesFit($cheque, Money::add('0', ...array_column($clean, 'amount')));
-
-        return $this->ledger->batch(function () use ($cheque, $clean) {
-            $cheque->taxes()->delete();
-            foreach ($clean as $line) {
-                $cheque->taxes()->create($line);
-            }
-            $this->ledger->sync($cheque);
-
-            return $cheque->load('taxes.tax');
-        });
+        return $this->ledger->record($cheque);
     }
 
     /**
@@ -190,22 +118,6 @@ class ChequeService
             throw new BusinessRuleException('This cheque expired on '.$expiry->format('d M Y').' (6 months after its date) and cannot be deposited.', 'cheque_date');
         }
 
-        // The taxes already taken from it still have to fit (those with a rate follow the new amount).
-        if ($cheque->exists) {
-            $taxes = $cheque->taxes()->get()->map(fn (PaymentTax $t) => $t->rate !== null ? Money::percent($cheque->amount, $t->rate) : $t->amount);
-            if ($taxes->isNotEmpty()) {
-                $this->assertTaxesFit($cheque, Money::add('0', ...$taxes->all()), 'amount');
-            }
-        }
-
         return $cheque;
-    }
-
-    /** Bank charges and taxes together must leave something of the cheque. */
-    private function assertTaxesFit(Cheque $cheque, string $taxTotal, string $field = 'taxes'): void
-    {
-        if (Money::cmp($taxTotal, $cheque->netDeposit()) >= 0) {
-            throw new BusinessRuleException('The taxes ('.money($taxTotal).') must be less than what the cheque left in the bank ('.money($cheque->netDeposit()).').', $field);
-        }
     }
 }

@@ -32,7 +32,7 @@ class ChequeController extends ApiController
     public function index(Request $request): AnonymousResourceCollection
     {
         $q = Cheque::query()->visibleTo($request->user())
-            ->with(['company', 'department', 'depositAccount', 'receiver', 'taxes.tax', 'pendingRequest.requester', 'latestRequest.requester', 'latestRequest.decider'])
+            ->with(['company', 'department', 'depositAccount', 'receiver', 'pendingRequest.requester', 'latestRequest.requester', 'latestRequest.decider'])
             ->when($request->query('search'), fn ($q, $s) => $q->where(fn ($q) => $q->where('cheque_number', 'like', "%{$s}%")
                 ->orWhere('deposit_reference', 'like', "%{$s}%")->orWhere('notes', 'like', "%{$s}%")))
             ->when($request->integer('department_id'), fn ($q, $id) => $q->where('department_id', $id))
@@ -48,7 +48,7 @@ class ChequeController extends ApiController
     public function show(Request $request, int $cheque): ChequeResource
     {
         return new ChequeResource(Cheque::visibleTo($request->user())
-            ->with(['company', 'department', 'depositAccount', 'receiver', 'taxes.tax', 'pendingRequest.requester', 'latestRequest.requester', 'latestRequest.decider'])
+            ->with(['company', 'department', 'depositAccount', 'receiver', 'pendingRequest.requester', 'latestRequest.requester', 'latestRequest.decider'])
             ->findOrFail($cheque));
     }
 

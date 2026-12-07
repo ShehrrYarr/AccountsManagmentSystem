@@ -53,6 +53,8 @@ $preset = function (string $range) {
 
 on(['transaction-updated' => function () {
     unset($this->data);
+}, 'approval-updated' => function () {
+    unset($this->data);
 }]);
 
 ?>
@@ -123,10 +125,12 @@ on(['transaction-updated' => function () {
                                     <th class="{{ in_array($c['type'] ?? 'text', ['money', 'int'], true) ? 'money text-end' : '' }} text-nowrap">{{ $c['label'] }}</th>
                                 @endforeach
                                 @if (collect($section['rows'])->contains(fn ($r) => ! empty($r['_link'])))<th></th>@endif
+                                @if (collect($section['rows'])->contains(fn ($r) => ! empty($r['_actions'])))<th></th>@endif
                             </tr>
                         </thead>
                         <tbody>
                             @php($links = collect($section['rows'])->contains(fn ($r) => ! empty($r['_link'])))
+                            @php($actions = collect($section['rows'])->contains(fn ($r) => ! empty($r['_actions'])))
                             @forelse ($section['rows'] as $ri => $row)
                                 <tr @if (! empty($row['_link'])) class="ams-row-link" role="link" style="cursor:pointer" x-data x-on:click="if (! $event.target.closest('a')) window.location = @js($row['_link'])" @endif
                                     @class(['text-muted' => ! empty($row['_gone'])])>
@@ -142,9 +146,25 @@ on(['transaction-updated' => function () {
                                         </td>
                                     @endforeach
                                     @if ($links)<td class="text-end text-muted">@if (! empty($row['_link']))<i class="ri-arrow-right-s-line"></i>@endif</td>@endif
+                                    @if ($actions)
+                                        {{-- Edit / delete one entry (screen only; an agent's become requests to the admin) --}}
+                                        <td class="text-end text-nowrap">
+                                            @if ($a = $row['_actions'] ?? null)
+                                                @if ($a['pending'])
+                                                    <span class="badge bg-warning-subtle text-warning" title="Waiting for the admin">{{ $a['pending'] === 'delete' ? 'Delete' : 'Change' }} requested</span>
+                                                @else
+                                                    @php($mine = ! auth()->user()->isAdmin())
+                                                    <button type="button" class="btn btn-sm btn-icon btn-light" title="{{ $mine ? 'Ask to edit' : 'Edit' }}"
+                                                        x-on:click="$dispatch('tax-payment-edit', { id: {{ $a['id'] }} })"><i class="ri-pencil-line"></i></button>
+                                                    <button type="button" class="btn btn-sm btn-icon btn-light text-danger" title="{{ $mine ? 'Ask to delete' : 'Delete' }}"
+                                                        x-on:click="amsConfirm(@js($mine ? 'Ask the admin to delete this tax of '.money($row['amount'] ?? 0).'? It stays until the admin approves.' : 'Delete this tax of '.money($row['amount'] ?? 0).'? The bank and the department get it back.'), @js($mine ? 'Send request' : 'Delete')).then(ok => ok && $dispatch('tax-payment-delete', { id: {{ $a['id'] }} }))"><i class="ri-delete-bin-line"></i></button>
+                                                @endif
+                                            @endif
+                                        </td>
+                                    @endif
                                 </tr>
                             @empty
-                                <tr><td colspan="{{ count($section['columns']) + 1 }}" class="text-center text-muted py-4">{{ $section['empty'] }}</td></tr>
+                                <tr><td colspan="{{ count($section['columns']) + 2 }}" class="text-center text-muted py-4">{{ $section['empty'] }}</td></tr>
                             @endforelse
                         </tbody>
                         @if ($section['totals'] && $section['rows'])
@@ -156,6 +176,7 @@ on(['transaction-updated' => function () {
                                         <td class="{{ in_array($type, ['money', 'int'], true) ? 'money text-end text-nowrap' : '' }} {{ ! empty($c['signed']) && $v !== null && Money::isNegative($v) ? 'text-danger' : '' }}">{{ $cell($v, $type === 'date' ? 'text' : $type) }}</td>
                                     @endforeach
                                     @if ($links)<td></td>@endif
+                                    @if ($actions)<td></td>@endif
                                 </tr>
                             </tfoot>
                         @endif

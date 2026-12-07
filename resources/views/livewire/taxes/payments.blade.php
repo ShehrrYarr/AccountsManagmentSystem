@@ -1,7 +1,7 @@
 <?php
 
 /**
- * Every supplier payment and govt cheque one tax was paid on (from the posted journal lines), with the total.
+ * Every supplier payment and department tax payment (Pay Tax) one tax was paid on (from the posted journal lines), with the total.
  *     <livewire:taxes.payments :tax-id="$tax->id" />
  */
 
@@ -61,7 +61,7 @@ on(['transaction-updated' => function () {
     </div>
     <div class="card">
         <div class="card-header d-flex flex-wrap gap-2 align-items-center">
-            <h5 class="card-title mb-0 me-auto">Payments and cheques it was paid on</h5>
+            <h5 class="card-title mb-0 me-auto">Where it was paid</h5>
             <select class="form-select form-select-sm w-auto" wire:model.live="companyId" aria-label="Company">
                 <option value="">All companies</option>
                 @foreach ($this->companyOptions as $c)
@@ -75,7 +75,7 @@ on(['transaction-updated' => function () {
             <div class="table-responsive">
                 <table class="table table-hover align-middle mb-0 ams-table">
                     <thead class="table-light">
-                        <tr><th>Date</th><th>Payment / cheque</th><th class="d-none d-md-table-cell">Company</th><th class="d-none d-md-table-cell">Paid from</th><th class="money">Tax</th></tr>
+                        <tr><th>Date</th><th>Payment</th><th class="d-none d-md-table-cell">Company</th><th class="d-none d-md-table-cell">Paid from</th><th class="money">Tax</th></tr>
                     </thead>
                     <tbody>
                         @forelse ($this->lines as $l)
@@ -90,7 +90,7 @@ on(['transaction-updated' => function () {
                                 <td class="money fw-semibold">{{ money(Money::sub($l->debit, $l->credit)) }}</td>
                             </tr>
                         @empty
-                            <x-empty-row :colspan="5" icon="ri-percent-line" message="This tax wasn't paid on any payment or cheque yet." />
+                            <x-empty-row :colspan="5" icon="ri-percent-line" message="This tax wasn't paid yet." />
                         @endforelse
                     </tbody>
                 </table>

@@ -57,6 +57,9 @@ Route::middleware(['auth', 'active', 'department.scope'])->group(function () {
     // Department payments (an agent sees only the payments they made)
     Route::view('/payments', 'ams.payments.index')->name('payments.index');
     Route::view('/payments/pay', 'ams.payments.create')->name('payments.create');
+
+    // Govt taxes paid for departments (agents too, from their own banks)
+    Route::view('/tax-payments/pay', 'ams.tax-payments.create')->name('tax-payments.create');
     Route::view('/my-accounts', 'ams.my-accounts')->name('my-accounts');
     Route::get('/my-accounts/{account}', function (Account $account) {
         abort_unless($account->agent_id === auth()->id(), 403);
@@ -75,7 +78,7 @@ Route::middleware(['auth', 'active', 'department.scope'])->group(function () {
     Route::get('/statements/{kind}/{id}/csv', [StatementController::class, 'csv'])
         ->whereIn('kind', StatementService::KINDS)->whereNumber('id')->name('statements.csv');
 
-    // Reports: the admin sees all five; an agent the cheques and department payments they entered.
+    // Reports: the admin sees them all; an agent the cheques, department payments and tax payments they entered.
     foreach (array_keys(\App\Services\ReportService::REPORTS) as $report) {
         Route::view('/reports/'.$report, 'ams.reports.show', ['report' => $report])->name('reports.'.$report);
     }

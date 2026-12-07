@@ -4,28 +4,34 @@ namespace Tests\Feature\Ui;
 
 use App\Enums\TransactionType;
 use App\Exceptions\BusinessRuleException;
-use App\Models\Cheque;
 use App\Models\Tax;
+use App\Models\TaxPayment;
+use App\Models\TaxPaymentChangeRequest;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\Balances;
-use App\Services\ChequeService;
 use App\Services\DealService;
 use App\Services\DepartmentPortal;
+use App\Services\MasterDataService;
 use App\Services\PaymentService;
 use App\Services\ReportService;
 use App\Services\StatementService;
+use App\Services\TaxPaymentApprovalService;
+use App\Services\TaxPaymentService;
+use App\Services\TransferService;
 use App\Support\Money;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Schema;
 use Livewire\Volt\Volt;
 use Tests\Concerns\BuildsLedgerFixtures;
 use Tests\TestCase;
 
 /**
- * Taxes paid to the govt on govt cheques: added after the deposit (the Tax button on the cheque
- * list), each a % of the cheque. They are taken from the cheque: out of its bank and charged to
- * the department, on the deposit date. Supplier bank payments still carry taxes (in rupees, the
- * company's cost); department payments carry none.
+ * Govt taxes paid for a department on the Pay Tax page: date, company, bank and department, then
+ * per entry the tax, amount, invoice number (unique) and optionally one of the department's
+ * cheques. Each leaves the bank and is charged to the department. Agents pay from their own
+ * banks; their edits and deletes wait for the admin. Supplier bank payments still carry taxes
+ * (the company's cost); department payments carry none.
  */
 class TaxesTest extends TestCase
 {
@@ -41,8 +47,8 @@ class TaxesTest extends TestCase
         $this->setUpLedger();
         $this->fundBank('1500000');
         app(DealService::class)->saveOpening(null, ['account_id' => $this->cash->id, 'amount' => '40000', 'date' => now()->subMonth()->toDateString()]);
-        $this->a = Tax::create(['name' => 'Tax A', 'rate' => '10']);
-        $this->b = Tax::create(['name' => 'Tax B', 'rate' => '5']);
+        $this->a = Tax::create(['name' => 'Tax A']);
+        $this->b = Tax::create(['name' => 'Tax B']);
     }
 
     protected function tearDown(): void
@@ -55,171 +61,215 @@ class TaxesTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_taxes_taken_from_a_cheque_in_the_popup(): void
+    private function taxPayment(array $data = [], ?User $by = null): TaxPayment
+    {
+        return app(TaxPaymentService::class)->save(null, array_merge([
+            'date' => now()->toDateString(), 'company_id' => $this->company->id, 'account_id' => $this->bank->id,
+            'department_id' => $this->dept->id, 'tax_id' => $this->a->id, 'amount' => '100', 'invoice_number' => 'INV-1',
+        ], $data), $by ?? $this->admin);
+    }
+
+    private function expectsBusinessRule(callable $fn, string $message): void
+    {
+        try {
+            $fn();
+            $this->fail('Expected: '.$message);
+        } catch (BusinessRuleException $e) {
+            $this->assertStringContainsString($message, $e->getMessage());
+        }
+    }
+
+    public function test_pay_tax_page_saves_a_table_of_taxes(): void
     {
         $cheque = $this->cheque(['amount' => '1000', 'cheque_number' => '555001']);
         $bankBefore = (string) $this->bank->fresh()->current_balance;
         $deptBefore = Balances::departmentBalance($this->dept->id, $this->company->id);
 
-        Volt::test('cheques.list')->assertSee('Taxes');
+        $this->get(route('tax-payments.create'))->assertOk()->assertSee('Pay Tax');
 
-        // Picking a tax fills its default % and the amount; the summary shows what was received.
-        Volt::test('cheques.taxes')->dispatch('cheque-taxes', id: $cheque->id)
-            ->assertSee('Taxes on cheque #555001')
-            ->set('taxes.0.tax_id', $this->a->id)->assertSet('taxes.0.rate', '10')->assertSet('taxes.0.amount', '100.00')
-            ->call('addRow')->set('taxes.1.tax_id', $this->b->id)->assertSet('taxes.1.amount', '50.00')
-            ->assertSee('Rs. 850.00')
-            ->call('save')->assertHasNoErrors()->assertDispatched('transaction-updated');
+        Volt::test('tax-payments.create', ['asPage' => true])
+            ->set('company_id', $this->company->id)->assertSet('account_id', $this->bank->id)
+            ->set('department_id', $this->dept->id)
+            ->set('tax_id', $this->a->id)->set('amount', '100')->set('invoice_number', 'FBR-001')->set('cheque_id', $cheque->id)
+            ->call('addRow')->assertHasNoErrors()->assertSet('amount', '')->assertSet('department_id', $this->dept->id)
+            ->set('tax_id', $this->b->id)->set('amount', '50')->set('invoice_number', 'PRA-77')->set('notes', 'Quarter 2')
+            ->call('addRow')->assertHasNoErrors()
+            ->assertSee('Rs. 150.00')
+            ->call('saveAll')->assertHasNoErrors()->assertSet('rows', [])->assertDispatched('transaction-updated');
 
-        // 150 left the bank; the department was credited 1,000 then charged 150 (net 850).
+        // 150 left the bank and was charged to the department.
         $this->assertSame(Money::sub($bankBefore, '150'), (string) $this->bank->fresh()->current_balance);
         $this->assertSame(Money::add($deptBefore, '150'), Balances::departmentBalance($this->dept->id, $this->company->id));
-        $this->assertSame('150.00', $cheque->fresh()->taxTotal());
-        $this->assertSame('850.00', $cheque->fresh()->netReceived());
+        $this->assertSame(2, Transaction::posted()->where('type', TransactionType::Tax->value)->count());
 
-        // Counted on the Taxes page, but not as a company cost (it is in the department's balance).
+        // Counted on the Taxes page, but not as a company cost (the department owes it).
         $this->assertSame('100.00', Balances::taxes()->get($this->a->id)->paid);
         $this->assertSame('0.00', Balances::profit($this->company->id)['taxes']);
+        Volt::test('taxes.payments', ['taxId' => $this->a->id])->assertSee('invoice #FBR-001')->assertSee('Rs. 100.00');
 
-        // Bank statement: the cheque in, then each tax out, on the deposit date.
+        // Bank statement: each tax out.
         $rows = collect(app(StatementService::class)->build('account', $this->bank->id)['rows']);
-        $this->assertSame([null, '100.00', '50.00'], $rows->slice(-3)->pluck('credit')->values()->all());
-        $this->assertSame('1000.00', $rows->slice(-3)->first()['debit']);
-        $this->assertStringStartsWith('Tax A 10% on: Govt cheque #555001', $rows->slice(-2)->first()['description']);
-        $this->assertSame(2, Transaction::posted()->where('type', TransactionType::Tax->value)->whereDate('date', $cheque->date)->count());
+        $this->assertSame(['100.00', '50.00'], $rows->slice(-2)->pluck('credit')->values()->all());
+        $this->assertStringStartsWith('Tax A on: invoice #FBR-001', $rows->slice(-2)->first()['description']);
 
-        // Department ledger: the cheque (credit 1,000) and the two taxes (debits).
-        $dept = collect(app(StatementService::class)->build('balance-sheet', $this->dept->id)['rows'])->slice(-3)->values();
-        $this->assertSame(['1000.00', null, null], $dept->pluck('credit')->all());
-        $this->assertSame([null, '100.00', '50.00'], $dept->pluck('debit')->all());
+        // Department ledger: the two taxes are debits.
+        $dept = collect(app(StatementService::class)->build('balance-sheet', $this->dept->id)['rows'])->slice(-2)->values();
+        $this->assertSame(['100.00', '50.00'], $dept->pluck('debit')->all());
 
-        // The department's own login names them "Tax on cheque", without bank or company names.
+        // The department's own login sees "Tax paid" with the invoice, no company names.
         $portal = app(DepartmentPortal::class)->ledger($this->dept);
         $taxRows = collect($portal['rows'])->where('kind', 'tax')->values();
         $this->assertCount(2, $taxRows);
-        $this->assertSame('Tax A 10% on govt cheque #555001', $taxRows[0]['particulars']);
+        $this->assertSame('Tax paid', $taxRows[0]['type']);
+        $this->assertSame('Tax A — invoice #FBR-001 (govt cheque #555001)', $taxRows[0]['particulars']);
         $this->assertSame('150.00', $portal['totals']['taxes']);
+        $this->assertStringNotContainsString($this->company->name, json_encode($taxRows));
 
-        // Reopening the popup shows the saved taxes; emptying it gives the bank the 150 back.
-        Volt::test('cheques.taxes')->dispatch('cheque-taxes', id: $cheque->id)
-            ->assertSet('taxes', [
-                ['tax_id' => $this->a->id, 'rate' => '10', 'amount' => '100.00'],
-                ['tax_id' => $this->b->id, 'rate' => '5', 'amount' => '50.00'],
-            ])
-            ->call('removeRow', 1)->call('removeRow', 0)->call('save')->assertHasNoErrors();
-        $this->assertSame($bankBefore, (string) $this->bank->fresh()->current_balance);
-        $this->assertSame(0, Transaction::posted()->where('type', TransactionType::Tax->value)->count());
+        // Balance sheet report: the taxes column.
+        $sheet = app(ReportService::class)->build('balance-sheet', $this->admin, null, null, null);
+        $this->assertSame('150.00', collect($sheet['sections'][0]['rows'])->firstWhere('name', $this->dept->name)['taxes']);
     }
 
-    public function test_the_percent_and_the_amount_follow_each_other(): void
+    public function test_invoice_numbers_cannot_repeat(): void
     {
-        $cheque = $this->cheque(['amount' => '2000']);
+        $this->taxPayment(['invoice_number' => 'INV-9']);
 
-        Volt::test('cheques.taxes')->dispatch('cheque-taxes', id: $cheque->id)
-            ->set('taxes.0.tax_id', $this->a->id)->assertSet('taxes.0.amount', '200.00')
-            ->set('taxes.0.rate', '4.5')->assertSet('taxes.0.amount', '90.00')
-            ->set('taxes.0.amount', '30')->assertSet('taxes.0.rate', '1.5')
-            ->call('save')->assertHasNoErrors();
+        // Already saved.
+        Volt::test('tax-payments.create', ['asPage' => true])
+            ->set('company_id', $this->company->id)->set('department_id', $this->dept->id)
+            ->set('tax_id', $this->a->id)->set('amount', '10')->set('invoice_number', 'INV-9')
+            ->call('addRow')->assertHasErrors('invoice_number')->assertSet('rows', [])
+            // Twice in the table.
+            ->set('invoice_number', 'INV-10')->call('addRow')->assertHasNoErrors()
+            ->set('tax_id', $this->b->id)->set('amount', '20')->set('invoice_number', 'inv-10')
+            ->call('addRow')->assertHasErrors('invoice_number');
 
-        $this->assertSame('30.00', $cheque->fresh()->taxTotal());
-        $this->assertSame('1.50', $cheque->fresh()->taxes->first()->rate);
+        // Required.
+        Volt::test('tax-payments.create', ['asPage' => true])
+            ->set('company_id', $this->company->id)->set('department_id', $this->dept->id)
+            ->set('tax_id', $this->a->id)->set('amount', '10')->call('addRow')->assertHasErrors(['invoice_number' => 'required']);
+
+        // A deleted entry frees its invoice number.
+        app(TaxPaymentService::class)->delete(TaxPayment::where('invoice_number', 'INV-9')->firstOrFail());
+        $this->taxPayment(['invoice_number' => 'INV-9']);
+        $this->assertSame(1, TaxPayment::where('invoice_number', 'INV-9')->count());
     }
 
-    public function test_editing_the_cheque_amount_works_the_taxes_out_again(): void
+    public function test_tax_payments_are_checked(): void
     {
-        $cheque = $this->cheque(['amount' => '1000']);
-        app(ChequeService::class)->saveTaxes($cheque, [['tax_id' => $this->a->id, 'rate' => '10']]);
-        $this->assertSame('100.00', $cheque->fresh()->taxTotal());
+        $other = $this->makeDepartment();
+        $otherCheque = $this->cheque(['department_id' => $other->id]);
+        $otherCompany = $this->makeCompany('Other Co');
 
-        app(ChequeService::class)->save($cheque->fresh(), ['amount' => '3000']);
-        $this->assertSame('300.00', $cheque->fresh()->taxTotal());
-        $this->assertSame('300.00', Balances::taxes()->get($this->a->id)->paid);
+        $this->expectsBusinessRule(fn () => $this->taxPayment(['cheque_id' => $otherCheque->id]), 'cheque of this department');
+        $this->expectsBusinessRule(fn () => $this->taxPayment(['amount' => '0']), 'greater than zero');
+        $this->expectsBusinessRule(fn () => $this->taxPayment(['tax_id' => null]), 'Choose the tax');
+        $this->expectsBusinessRule(fn () => $this->taxPayment(['date' => now()->addDay()->toDateString()]), 'future');
+        $this->expectsBusinessRule(fn () => $this->taxPayment(['company_id' => $otherCompany->id]), '');
+        $this->b->update(['is_active' => false]);
+        $this->expectsBusinessRule(fn () => $this->taxPayment(['tax_id' => $this->b->id]), 'turned off');
 
-        // Deleting the cheque takes its taxes off the books too; the used tax is turned off, not deleted.
-        app(ChequeService::class)->delete($cheque->fresh());
+        $this->assertSame(0, TaxPayment::count());
+    }
+
+    public function test_admin_edits_and_deletes_from_the_report(): void
+    {
+        $p = $this->taxPayment(['amount' => '300', 'invoice_number' => 'R-1']);
+        $bankAfter = (string) $this->bank->fresh()->current_balance;
+
+        $report = app(ReportService::class)->build('tax-payments', $this->admin, null, null, null);
+        $all = collect($report['sections'])->firstWhere('title', 'All tax payments');
+        $this->assertSame(['id' => $p->id, 'pending' => null], $all['rows'][0]['_actions']);
+        $this->assertSame('300.00', $report['stats'][0]['value']);
+
+        $this->get(route('reports.tax-payments'))->assertOk()->assertSee('R-1')->assertSee('tax-payment-edit');
+        $this->get(route('reports.export', ['tax-payments', 'csv']))->assertOk();
+        $this->get(route('reports.export', ['tax-payments', 'print']))->assertOk()->assertSee('R-1')->assertDontSee('tax-payment-edit');
+
+        Volt::test('tax-payments.create')->dispatch('tax-payment-edit', id: $p->id)
+            ->assertSet('amount', '300.00')->set('amount', '250')->call('save')->assertHasNoErrors();
+        $this->assertSame('250.00', $p->fresh()->amount);
+        $this->assertSame(Money::add($bankAfter, '50'), (string) $this->bank->fresh()->current_balance);
+
+        Volt::test('tax-payments.create')->dispatch('tax-payment-delete', id: $p->id);
+        $this->assertSoftDeleted($p);
         $this->assertSame(0, Transaction::posted()->where('type', TransactionType::Tax->value)->count());
+
+        // The used tax is turned off, not deleted; an unused one is deleted.
         Volt::test('taxes.manage')->call('delete', $this->a->id);
         $this->assertFalse($this->a->fresh()->is_active);
+        Volt::test('taxes.manage')->call('delete', $this->b->id);
+        $this->assertNull($this->b->fresh());
     }
 
-    public function test_cheque_taxes_are_checked(): void
+    public function test_an_agent_pays_from_their_own_bank_and_changes_wait_for_the_admin(): void
     {
-        $cheque = $this->cheque(['amount' => '1000', 'bank_charges' => '100']);
-        $service = app(ChequeService::class);
-
-        $fails = function (array $lines, string $message) use ($service, $cheque) {
-            try {
-                $service->saveTaxes($cheque, $lines);
-                $this->fail('Expected: '.$message);
-            } catch (BusinessRuleException $e) {
-                $this->assertStringContainsString($message, $e->getMessage());
-            }
-        };
-
-        $fails([['tax_id' => $this->a->id, 'amount' => '900']], 'must be less than what the cheque left in the bank');
-        $fails([['tax_id' => $this->a->id, 'rate' => '10'], ['tax_id' => $this->a->id, 'rate' => '5']], 'listed twice');
-        $fails([['tax_id' => $this->a->id, 'rate' => '0']], 'more than 0');
-        $fails([['rate' => '5']], 'Choose the tax');
-        $this->b->update(['is_active' => false]);
-        $fails([['tax_id' => $this->b->id, 'rate' => '5']], 'turned off');
-
-        // A cheque amount too small for its taxes can't be saved.
-        $service->saveTaxes($cheque, [['tax_id' => $this->a->id, 'amount' => '500']]);
-        $this->expectException(BusinessRuleException::class);
-        $service->save($cheque->fresh(), ['amount' => '550']);
-    }
-
-    public function test_an_agent_adds_taxes_to_their_own_cheques_without_approval(): void
-    {
-        $agent = User::factory()->create();
-        $mine = $this->cheque(['amount' => '1000']);
-        $mine->update(['created_by' => $agent->id]);
-        $other = $this->cheque(['amount' => '1000']);
+        $agent = User::factory()->create(['name' => 'Bilal Ahmed']);
+        $agentBank = app(MasterDataService::class)->saveAccount(null, ['agent_id' => $agent->id, 'type' => 'bank', 'name' => 'Meezan Savings', 'bank_name' => 'Meezan Bank'], $this->admin);
+        app(TransferService::class)->save(null, ['from_account_id' => $this->bank->id, 'to_account_id' => $agentBank->id, 'from_company_id' => $this->company->id, 'amount' => '5000', 'date' => now()->toDateString()]);
+        $this->assertSame('5000.00', Balances::agentOwed($agent->id, $this->company->id));
         $this->actingAs($agent);
 
-        Volt::test('cheques.taxes')->dispatch('cheque-taxes', id: $mine->id)
-            ->set('taxes.0.tax_id', $this->b->id)->call('save')->assertHasNoErrors();
-        $this->assertSame('50.00', $mine->fresh()->taxTotal());
+        Volt::test('tax-payments.create', ['asPage' => true])
+            ->assertSet('company_id', $this->company->id)->assertSet('account_id', $agentBank->id)
+            ->assertSee('You hold Rs. 5,000.00')
+            ->set('department_id', $this->dept->id)->set('tax_id', $this->a->id)->set('amount', '400')->set('invoice_number', 'AG-1')
+            ->call('addRow')->assertHasNoErrors()->call('saveAll')->assertHasNoErrors();
 
-        // Not someone else's cheque, and only the admin adds tax names.
-        Volt::test('cheques.taxes')->dispatch('cheque-taxes', id: $other->id)->assertNotFound();
-        Volt::test('cheques.taxes')->set('newTax', 'Agent tax')->call('addTax')->assertForbidden();
+        $p = TaxPayment::firstOrFail();
+        $this->assertSame($agent->id, $p->created_by);
+        $this->assertSame('4600.00', Balances::agentOwed($agent->id, $this->company->id), 'the tax reduces what the agent owes the company');
+        $this->assertSame('400.00', Balances::taxes()->get($this->a->id)->paid);
+
+        // Not the company's bank, and only the admin adds tax names.
+        $this->expectsBusinessRule(fn () => app(TaxPaymentService::class)->check(['date' => now()->toDateString(), 'company_id' => $this->company->id, 'account_id' => $this->bank->id,
+            'department_id' => $this->dept->id, 'tax_id' => $this->a->id, 'amount' => '1', 'invoice_number' => 'X'], null, $agent), 'your bank');
+        Volt::test('tax-payments.create', ['asPage' => true])->set('newTax', 'Agent tax')->call('addTax')->assertForbidden();
+
+        // The agent's report shows only their entries; an edit becomes a request.
+        $this->get(route('reports.tax-payments'))->assertOk()->assertSee('AG-1');
+        Volt::test('tax-payments.create')->dispatch('tax-payment-edit', id: $p->id)
+            ->set('amount', '450')->set('changeReason', 'Typo')->call('save')->assertHasNoErrors()->assertDispatched('approval-updated');
+        $this->assertSame('400.00', $p->fresh()->amount, 'unchanged until the admin approves');
+        $request = TaxPaymentChangeRequest::pending()->firstOrFail();
+        $this->assertSame(['amount' => '450.00'], $request->changes);
+
+        // A second request waits for the first.
+        Volt::test('tax-payments.create')->dispatch('tax-payment-delete', id: $p->id);
+        $this->assertSame(1, TaxPaymentChangeRequest::pending()->count());
+
+        // The admin approves it on the Approvals page.
+        $this->actingAs($this->admin);
+        $this->assertSame(1, Volt::test('approvals.bell')->get('count'));
+        Volt::test('approvals.manage')->assertSee('Tax payment changes waiting for you')->assertSee('Typo')
+            ->call('approveTax', $request->id)->assertHasNoErrors();
+        $this->assertSame('450.00', $p->fresh()->amount);
+        $this->assertSame('4550.00', Balances::agentOwed($agent->id, $this->company->id));
+        $this->assertSame(0, Volt::test('approvals.bell')->get('count'));
+
+        // Then the agent asks to delete it; the admin rejects.
+        $this->actingAs($agent);
+        Volt::test('tax-payments.create')->dispatch('tax-payment-delete', id: $p->id);
+        $delete = TaxPaymentChangeRequest::pending()->firstOrFail();
+        $this->assertTrue($delete->isDelete());
+        $this->actingAs($this->admin);
+        Volt::test('approvals.manage')->call('startReject', $delete->id, 'tax')->set('rejectNote', 'Keep it')->call('reject')->assertHasNoErrors();
+        $this->assertNotSoftDeleted($p);
+        $this->assertSame(TaxPaymentChangeRequest::REJECTED, $delete->fresh()->status);
+
+        // Someone else's entry is out of reach.
+        $other = User::factory()->create();
+        $this->actingAs($other);
+        $this->expectsBusinessRule(fn () => app(TaxPaymentApprovalService::class)->requestDelete($p, $other), 'you made');
+        $this->assertSame([], collect(app(ReportService::class)->build('tax-payments', $other)['sections'])->firstWhere('title', 'All tax payments')['rows']);
     }
 
-    public function test_the_admin_adds_a_tax_with_its_default_percent_in_the_popup(): void
+    public function test_the_cheque_tax_popup_and_percentages_are_gone(): void
     {
-        $cheque = $this->cheque(['amount' => '1000']);
-
-        Volt::test('cheques.taxes')->dispatch('cheque-taxes', id: $cheque->id)
-            ->set('addingTax', true)->set('newTax', 'Income tax')->set('newRate', '4.5')->call('addTax')->assertHasNoErrors()
-            ->assertSet('taxes.0.rate', '4.5')->assertSet('taxes.0.amount', '45.00')
-            ->call('save')->assertHasNoErrors();
-
-        $income = Tax::where('name', 'Income tax')->firstOrFail();
-        $this->assertSame('4.50', $income->rate);
-
-        Volt::test('taxes.manage')->assertSee('Income tax')->assertSee('4.5%')->assertSee('Rs. 45.00');
-        Volt::test('taxes.payments', ['taxId' => $income->id])->assertSee('Govt cheque #'.$cheque->cheque_number)->assertSee('Rs. 45.00');
-
-        // The Taxes page edits the default %.
-        Volt::test('taxes.manage')->call('edit', $income->id)->assertSet('rate', '4.5')->set('rate', '6')->call('save')->assertHasNoErrors();
-        $this->assertSame('6.00', $income->fresh()->rate);
-    }
-
-    public function test_reports_show_the_cheque_taxes(): void
-    {
-        $cheque = $this->cheque(['amount' => '1000']);
-        app(ChequeService::class)->saveTaxes($cheque, [['tax_id' => $this->a->id, 'rate' => '10']]);
-
-        $cheques = app(ReportService::class)->build('cheques', $this->admin, null, null, null);
-        $all = collect($cheques['sections'])->firstWhere('title', 'All cheques');
-        $this->assertContains('taxes', array_column($all['columns'], 'key'));
-        $this->assertSame('900.00', collect($all['rows'])->firstWhere('number', $cheque->cheque_number)['net']);
-
-        $sheet = app(ReportService::class)->build('balance-sheet', $this->admin, null, null, null);
-        $row = collect($sheet['sections'][0]['rows'])->firstWhere('name', $this->dept->name);
-        $this->assertSame('100.00', $row['taxes']);
-        $this->assertSame('0.00', $row['other']);
+        $this->assertFalse(Schema::hasColumn('taxes', 'rate'));
+        $this->assertFalse(Schema::hasColumn('payment_taxes', 'rate'));
+        $this->cheque();
+        Volt::test('cheques.list')->assertDontSee('cheque-taxes');
     }
 
     public function test_department_payments_carry_no_taxes(): void

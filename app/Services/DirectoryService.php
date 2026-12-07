@@ -75,8 +75,7 @@ class DirectoryService
     public function saveTax(?\App\Models\Tax $tax, array $data): \App\Models\Tax
     {
         $tax ??= new \App\Models\Tax(['is_active' => true]);
-        $tax->fill(Arr::only($data, ['name', 'rate', 'is_active']));
-        $tax->rate = filled($tax->rate) ? $tax->rate : null;
+        $tax->fill(Arr::only($data, ['name', 'is_active']));
         $tax->name = trim((string) $tax->name);
         $tax->save();
 
@@ -86,7 +85,7 @@ class DirectoryService
     /** A tax that was paid on any payment is turned off, not deleted. @return 'deleted'|'deactivated' */
     public function deleteTax(\App\Models\Tax $tax): string
     {
-        if ($tax->paymentTaxes()->exists()) {
+        if ($tax->isUsed()) {
             $tax->update(['is_active' => false]);
 
             return 'deactivated';

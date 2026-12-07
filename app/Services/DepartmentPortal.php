@@ -3,13 +3,13 @@
 namespace App\Services;
 
 use App\Enums\PaymentMethod;
-use App\Enums\TransactionType;
 use App\Models\Account;
 use App\Models\Cheque;
 use App\Models\DealClosing;
 use App\Models\Department;
 use App\Models\OpeningBalance;
 use App\Models\Payment;
+use App\Models\TaxPayment;
 use App\Models\Transaction;
 use App\Support\Money;
 use Illuminate\Support\Carbon;
@@ -41,6 +41,7 @@ class DepartmentPortal
         $transactions->loadMorph('source', [
             Cheque::class => ['depositAccount'],
             Payment::class => ['account', 'goodsHead', 'goodsItem.unit'],
+            TaxPayment::class => ['account', 'cheque', 'tax'],
         ]);
 
         $hidden = self::hiddenNames();
@@ -114,15 +115,16 @@ class DepartmentPortal
         ];
 
         return match (true) {
-            // A tax paid to the govt, taken from one of the department's cheques.
-            $source instanceof Cheque && $t?->type === TransactionType::Tax => array_merge($row, [
+            // A govt tax paid for the department (Pay Tax), maybe against one of its cheques.
+            $source instanceof TaxPayment => array_merge($row, [
                 'kind' => 'tax',
-                'type' => 'Tax on cheque',
-                'particulars' => Str::before((string) $t->description, ' on:').' on govt cheque #'.$source->cheque_number,
-                'cheque_number' => $source->cheque_number,
-                'account' => self::accountName($source->depositAccount),
-                'reference' => null,
-                'notes' => null,
+                'type' => 'Tax paid',
+                'particulars' => ($source->tax?->name ?? 'Tax').' — invoice #'.$source->invoice_number
+                    .($source->cheque ? ' (govt cheque #'.$source->cheque->cheque_number.')' : ''),
+                'cheque_number' => $source->cheque?->cheque_number,
+                'account' => self::accountName($source->account),
+                'reference' => $source->invoice_number,
+                'notes' => $source->notes,
             ]),
             $source instanceof Cheque => array_merge($row, [
                 'kind' => 'cheque',

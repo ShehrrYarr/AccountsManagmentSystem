@@ -24,10 +24,6 @@ class ChequeResource extends ApiResource
             'amount' => self::money($this->amount),
             'bank_charges' => self::money($this->bank_charges),
             'net_deposit' => Money::sub($this->amount, $this->bank_charges),
-            // Taxes paid to the govt, taken from the cheque (out of its bank, off the department's credit).
-            'taxes' => $this->taxes->map(fn ($t) => ['tax_id' => $t->tax_id, 'name' => $t->tax?->name, 'rate' => $t->rate, 'amount' => self::money($t->amount)])->values(),
-            'tax_total' => self::money($this->taxTotal()),
-            'net_received' => $this->netReceived(),
             'deposit_reference' => $this->deposit_reference,
             'notes' => $this->notes,
             'has_picture' => (bool) $this->scan_path,

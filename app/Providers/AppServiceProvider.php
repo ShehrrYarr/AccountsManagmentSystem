@@ -53,6 +53,7 @@ class AppServiceProvider extends ServiceProvider
             'unit' => \App\Models\Unit::class,
             'goods_head' => \App\Models\GoodsHead::class,
             'goods_item' => \App\Models\GoodsItem::class,
+            'tax_payment' => \App\Models\TaxPayment::class,
         ]);
 
         Paginator::useBootstrapFive();

@@ -1,8 +1,8 @@
 <?php
 
 /**
- * Admin: agents' requests to edit or delete cheques they received or department payments they
- * made, and money agents send back (returns). Each pending request shows the current and
+ * Admin: agents' requests to edit or delete cheques they received, department payments or tax
+ * payments they made, and money agents send back (returns). Each pending request shows the current and
  * requested values; Approve applies it, Reject keeps it as it is. An approved return posts to
  * the books.
  */
@@ -13,9 +13,12 @@ use App\Models\ChequeChangeRequest;
 use App\Models\Company;
 use App\Models\Department;
 use App\Models\PaymentChangeRequest;
+use App\Models\Tax;
+use App\Models\TaxPaymentChangeRequest;
 use App\Models\Transfer;
 use App\Services\ChequeApprovalService;
 use App\Services\PaymentApprovalService;
+use App\Services\TaxPaymentApprovalService;
 use App\Services\TransferService;
 use App\Support\Money;
 
@@ -62,6 +65,27 @@ $paymentNames = computed(function () {
     ];
 });
 
+$pendingTaxes = computed(fn () => TaxPaymentChangeRequest::pending()
+    ->with(['taxPayment.company', 'taxPayment.department', 'taxPayment.tax', 'requester'])
+    ->oldest()->get());
+
+$decidedTaxes = computed(fn () => TaxPaymentChangeRequest::query()->where('status', '!=', TaxPaymentChangeRequest::PENDING)
+    ->with(['taxPayment.department', 'requester', 'decider'])
+    ->latest('decided_at')->latest('id')->limit(10)->get());
+
+// Names for the ids that tax payment requests mention.
+$taxNames = computed(function () {
+    $ids = fn (string $f) => $this->pendingTaxes->map(fn ($r) => [$r->changes[$f] ?? null, $r->taxPayment?->{$f}])->flatten()->filter()->unique();
+
+    return [
+        'company_id' => Company::withTrashed()->whereIn('id', $ids('company_id'))->pluck('name', 'id'),
+        'department_id' => Department::whereIn('id', $ids('department_id'))->pluck('name', 'id'),
+        'account_id' => Account::withTrashed()->whereIn('id', $ids('account_id'))->get()->mapWithKeys(fn ($a) => [$a->id => $a->label()]),
+        'tax_id' => Tax::whereIn('id', $ids('tax_id'))->pluck('name', 'id'),
+        'cheque_id' => \App\Models\Cheque::withTrashed()->whereIn('id', $ids('cheque_id'))->pluck('cheque_number', 'id')->map(fn ($n) => '#'.$n),
+    ];
+});
+
 // Names for the ids that requests mention.
 $names = computed(function () {
     $ids = fn (string $f) => $this->pending->map(fn ($r) => [$r->changes[$f] ?? null, $r->cheque?->{$f}])->flatten()->filter()->unique();
@@ -74,8 +98,19 @@ $names = computed(function () {
 });
 
 on(['approval-updated' => function () {
-    unset($this->pending, $this->history, $this->pendingReturns, $this->decidedReturns, $this->pendingPayments, $this->decidedPayments);
+    unset($this->pending, $this->history, $this->pendingReturns, $this->decidedReturns, $this->pendingPayments, $this->decidedPayments, $this->pendingTaxes, $this->decidedTaxes);
 }]);
+
+$approveTax = function (int $id) {
+    $request = TaxPaymentChangeRequest::findOrFail($id);
+    $ok = $this->attempt(fn () => app(TaxPaymentApprovalService::class)->approve($request, auth()->user()));
+    if ($ok !== false) {
+        $this->toast('success', 'Approved: the tax of '.money($request->taxPayment?->amount ?? 0).($request->isDelete() ? ' was deleted.' : ' was updated.'));
+        unset($this->pendingTaxes, $this->decidedTaxes);
+        $this->broadcastChange();
+        $this->dispatch('approval-updated');
+    }
+};
 
 $approvePayment = function (int $id) {
     $request = PaymentChangeRequest::findOrFail($id);
@@ -111,7 +146,7 @@ $approve = function (int $id) {
 };
 
 $startReject = function (int $id, string $kind = 'cheque') {
-    $this->fill(['rejectingId' => $id, 'rejectingKind' => in_array($kind, ['return', 'payment'], true) ? $kind : 'cheque', 'rejectNote' => '']);
+    $this->fill(['rejectingId' => $id, 'rejectingKind' => in_array($kind, ['return', 'payment', 'tax'], true) ? $kind : 'cheque', 'rejectNote' => '']);
     $this->showModal('rejectModal');
 };
 
@@ -125,6 +160,19 @@ $reject = function () {
             $this->hideModal('rejectModal');
             $this->fill(['rejectingId' => null, 'rejectNote' => '']);
             unset($this->pendingReturns, $this->decidedReturns);
+            $this->dispatch('approval-updated');
+        }
+
+        return;
+    }
+    if ($this->rejectingKind === 'tax') {
+        $request = TaxPaymentChangeRequest::findOrFail($this->rejectingId);
+        $ok = $this->attempt(fn () => app(TaxPaymentApprovalService::class)->reject($request, auth()->user(), trim($this->rejectNote) ?: null));
+        if ($ok !== false) {
+            $this->toast('success', 'Rejected: the tax payment stays as it was.');
+            $this->hideModal('rejectModal');
+            $this->fill(['rejectingId' => null, 'rejectNote' => '']);
+            unset($this->pendingTaxes, $this->decidedTaxes);
             $this->dispatch('approval-updated');
         }
 
@@ -171,6 +219,18 @@ $reject = function () {
             'receipt_path' => $request
                 ? '<a href="'.e(route('files.show', ['payment-request', $request->id])).'" target="_blank"><i class="ri-image-line"></i> New receipt</a>'
                 : '<i class="ri-image-line"></i> Current receipt',
+            default => e($value),
+        };
+    };
+    $showTax = function (string $field, $value) {
+        if ($value === null || $value === '') {
+            return '<span class="text-muted">—</span>';
+        }
+
+        return match ($field) {
+            'company_id', 'department_id', 'account_id', 'tax_id', 'cheque_id' => e($this->taxNames[$field][$value] ?? '#'.$value),
+            'amount' => e(money($value)),
+            'date' => e(\Illuminate\Support\Carbon::parse($value)->format('d M Y')),
             default => e($value),
         };
     };
@@ -274,6 +334,60 @@ $reject = function () {
                                                 <td class="fw-medium">{{ $label }}</td>
                                                 <td class="text-muted text-decoration-line-through">{!! $showPayment($field, $field === 'receipt_path' ? ($p?->receipt_path ? 1 : null) : ($p ? match ($field) { 'date' => $p->date?->toDateString(), 'taxes' => $p->taxes->map->only(['tax_id', 'amount'])->all(), default => $p->getRawOriginal($field) } : null)) !!}</td>
                                                 <td class="fw-semibold text-success">{!! $showPayment($field, $r->changes[$field], $field === 'receipt_path' ? $r : null) !!}</td>
+                                            </tr>
+                                        @endforeach
+                                    </tbody>
+                                </table>
+                            </div>
+                        @endunless
+                    </div>
+                @endforeach
+            </div>
+        </div>
+    @endif
+
+    @if ($this->pendingTaxes->isNotEmpty())
+        <div class="card border-warning-subtle">
+            <div class="card-header d-flex align-items-center gap-2">
+                <h5 class="card-title mb-0 me-auto">Tax payment changes waiting for you <span class="badge bg-warning-subtle text-warning ms-1">{{ $this->pendingTaxes->count() }}</span></h5>
+                <span class="fs-12 text-muted">Agents can't change saved taxes until you approve</span>
+            </div>
+            <div class="card-body">
+                @foreach ($this->pendingTaxes as $r)
+                    @php($p = $r->taxPayment)
+                    <div class="border rounded p-3 mb-3 {{ $r->isDelete() ? 'border-danger-subtle' : 'border-warning-subtle' }}" wire:key="treq-{{ $r->id }}">
+                        <div class="d-flex flex-wrap align-items-start gap-2 mb-2">
+                            <div class="me-auto">
+                                <span class="badge {{ $r->isDelete() ? 'bg-danger' : 'bg-warning text-dark' }} me-1">{{ $r->isDelete() ? 'Delete' : 'Edit' }}</span>
+                                <strong>{{ $p?->tax?->name ?? 'Tax' }} of {{ $p ? money($p->amount) : '' }}</strong>
+                                <span class="text-muted">· invoice #{{ $p?->invoice_number }} · {{ $p?->department?->name }} · {{ $p?->company?->name }} · {{ $p?->date?->format('d M Y') }}</span>
+                                <div class="fs-12 text-muted mt-1">
+                                    <i class="ri-user-line"></i> {{ $r->requester?->name }} · {{ $r->created_at->format('d M Y, h:i A') }} ({{ $r->created_at->diffForHumans() }})
+                                </div>
+                                @if ($r->reason)
+                                    <div class="fs-13 mt-1"><i class="ri-chat-3-line text-muted"></i> “{{ $r->reason }}”</div>
+                                @endif
+                            </div>
+                            <div class="d-flex gap-2">
+                                <button type="button" class="btn btn-sm btn-success" wire:loading.attr="disabled"
+                                    x-on:click="amsConfirm(@js($r->isDelete() ? 'Delete this tax of '.money($p?->amount ?? 0).'? It will be removed from the department ledger and the agent ledger.' : 'Apply these changes to the tax payment?'), 'Approve').then(ok => ok && $wire.approveTax({{ $r->id }}))">
+                                    <i class="ri-check-line me-1"></i>Approve
+                                </button>
+                                <button type="button" class="btn btn-sm btn-light-danger" wire:click="startReject({{ $r->id }}, 'tax')"><i class="ri-close-line me-1"></i>Reject</button>
+                            </div>
+                        </div>
+
+                        @unless ($r->isDelete())
+                            <div class="table-responsive">
+                                <table class="table table-sm align-middle mb-0 fs-13">
+                                    <thead class="table-light"><tr><th style="width:30%">Field</th><th>Now</th><th>Requested</th></tr></thead>
+                                    <tbody>
+                                        @foreach (TaxPaymentChangeRequest::FIELDS as $field => $label)
+                                            @continue(! array_key_exists($field, $r->changes ?? []))
+                                            <tr>
+                                                <td class="fw-medium">{{ $label }}</td>
+                                                <td class="text-muted text-decoration-line-through">{!! $showTax($field, $p ? ($field === 'date' ? $p->date?->toDateString() : $p->getRawOriginal($field)) : null) !!}</td>
+                                                <td class="fw-semibold text-success">{!! $showTax($field, $r->changes[$field]) !!}</td>
                                             </tr>
                                         @endforeach
                                     </tbody>
@@ -396,6 +510,31 @@ $reject = function () {
         </div>
     @endif
 
+    @if ($this->decidedTaxes->isNotEmpty())
+        <div class="card">
+            <div class="card-header"><h5 class="card-title mb-0">Decided tax payment changes <span class="fs-12 text-muted fw-normal">(latest 10)</span></h5></div>
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0 fs-13">
+                    <thead class="table-light"><tr><th>Tax payment</th><th>Request</th><th>Agent</th><th>Decision</th><th>Note</th></tr></thead>
+                    <tbody>
+                        @foreach ($this->decidedTaxes as $r)
+                            <tr wire:key="thist-{{ $r->id }}">
+                                <td class="fw-medium">{{ $r->taxPayment ? money($r->taxPayment->amount) : '—' }}<div class="fs-11 text-muted">#{{ $r->taxPayment?->invoice_number }} · {{ $r->taxPayment?->department?->name }}</div></td>
+                                <td>{{ $r->isDelete() ? 'Delete' : 'Edit ('.collect(array_keys($r->changes ?? []))->map(fn ($f) => TaxPaymentChangeRequest::FIELDS[$f] ?? $f)->join(', ').')' }}</td>
+                                <td>{{ $r->requester?->name }}<div class="fs-11 text-muted">{{ $r->created_at->format('d M Y') }}</div></td>
+                                <td>
+                                    <span class="badge {{ $r->status === TaxPaymentChangeRequest::APPROVED ? 'bg-success-subtle text-success' : 'bg-danger-subtle text-danger' }}">{{ ucfirst($r->status) }}</span>
+                                    <div class="fs-11 text-muted">{{ $r->decider?->name }} · {{ $r->decided_at?->format('d M Y') }}</div>
+                                </td>
+                                <td class="text-muted">{{ $r->decision_note ?: '—' }}</td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    @endif
+
     @if ($this->decidedReturns->isNotEmpty())
         <div class="card">
             <div class="card-header"><h5 class="card-title mb-0">Decided returns <span class="fs-12 text-muted fw-normal">(latest 10)</span></h5></div>
@@ -424,7 +563,7 @@ $reject = function () {
     <x-modal id="rejectModal" title="Reject request" icon="ri-close-circle-line" size="md">
         <form wire:submit="reject">
             <div class="modal-body">
-                <p class="mb-2">{{ match ($rejectingKind) { 'return' => 'The return is not recorded; what the agent owes stays the same.', 'payment' => 'The payment stays as it is.', default => 'The cheque stays as it is.' } }} The agent will see that the request was rejected.</p>
+                <p class="mb-2">{{ match ($rejectingKind) { 'return' => 'The return is not recorded; what the agent owes stays the same.', 'payment' => 'The payment stays as it is.', 'tax' => 'The tax payment stays as it is.', default => 'The cheque stays as it is.' } }} The agent will see that the request was rejected.</p>
                 <label class="form-label">Reason <span class="text-muted">(optional, shown to the agent)</span></label>
                 <textarea class="form-control @error('rejectNote') is-invalid @enderror" rows="2" wire:model="rejectNote" maxlength="500"></textarea>
                 @error('rejectNote') <div class="invalid-feedback">{{ $message }}</div> @enderror

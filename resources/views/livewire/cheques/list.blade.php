@@ -6,7 +6,6 @@
  *
  * The admin sees every cheque (with who received it) and edits / deletes directly. An agent sees
  * only the cheques they received; their edits and deletes become requests for the admin.
- * Both can add the taxes paid to the govt on a cheque (the Tax button, no approval needed).
  */
 
 use App\Livewire\Concerns\InteractsWithUi;
@@ -69,7 +68,7 @@ $baseQuery = computed(fn () => Cheque::query()
     }));
 
 $cheques = computed(fn () => (clone $this->baseQuery)
-    ->with(['company', 'department', 'depositAccount', 'receiver', 'pendingRequest', 'latestRequest', 'taxes'])
+    ->with(['company', 'department', 'depositAccount', 'receiver', 'pendingRequest', 'latestRequest'])
     ->orderBy($this->sortField, $this->sortDir)->orderByDesc('id')
     ->paginate($this->perPage, pageName: 'chequesPage'));
 
@@ -79,11 +78,7 @@ $summary = computed(function () {
         ->when($this->departmentId, fn ($q, $id) => $q->where('department_id', $id))
         ->whereBetween('date', [now()->startOfMonth()->toDateString(), now()->toDateString()]);
 
-    $taxes = \App\Models\PaymentTax::query()->where('taxable_type', (new Cheque)->getMorphClass())
-        ->whereIn('taxable_id', (clone $this->baseQuery)->select('cheques.id'))->sum('amount');
-
     return [
-        'filteredTaxes' => Money::of($taxes),
         'monthAmount' => Money::of((clone $month)->sum('amount')),
         'monthCount' => (clone $month)->count(),
         'filteredTotal' => Money::of((clone $this->baseQuery)->sum('amount')),
@@ -150,8 +145,7 @@ $clearFilters = function () {
             <x-stat-card label="Total of filtered list" :value="money($this->summary['filteredTotal'])" icon="ri-filter-3-line" color="info" :hint="$this->summary['filteredCount'].' cheque(s)'" />
         </div>
         <div class="col-sm-6 col-xl-4">
-            <x-stat-card label="Charges & taxes (filtered)" :value="money(Money::add($this->summary['filteredCharges'], $this->summary['filteredTaxes']))" icon="ri-percent-line" color="warning"
-                :hint="'Bank charges '.money($this->summary['filteredCharges']).' · Taxes '.money($this->summary['filteredTaxes'])" />
+            <x-stat-card label="Bank charges (filtered)" :value="money($this->summary['filteredCharges'])" icon="ri-bank-line" color="warning" hint="Deducted by banks on deposit" />
         </div>
     </div>
 
@@ -210,7 +204,6 @@ $clearFilters = function () {
                                         <div class="fw-medium">{{ $c->department->name }}</div>
                                         <div class="text-muted">{{ $c->company->name }} → {{ $c->depositAccount?->shortLabel() }}</div>
                                         <div><span class="fw-semibold">{{ money($c->amount) }}</span> · {{ $c->date->format('d M Y') }}</div>
-                                        @if ($c->taxes->isNotEmpty())<div class="fs-12 text-muted">taxes {{ money($c->taxTotal()) }} · received {{ money($c->netReceived()) }}</div>@endif
                                     </div>
                                 </td>
                                 <td class="d-none d-md-table-cell">
@@ -235,10 +228,6 @@ $clearFilters = function () {
                                 <td class="money d-none d-md-table-cell">
                                     <span class="fw-semibold">{{ money($c->amount) }}</span>
                                     @if (Money::isPositive($c->bank_charges))<div class="fs-11 text-muted">charges {{ money($c->bank_charges) }}</div>@endif
-                                    @if ($c->taxes->isNotEmpty())
-                                        <div class="fs-11 text-muted">taxes {{ money($c->taxTotal()) }}</div>
-                                        <div class="fs-11 fw-medium text-success" title="After bank charges and taxes">received {{ money($c->netReceived()) }}</div>
-                                    @endif
                                 </td>
                                 <td class="text-end text-nowrap">
                                     @php($pending = $c->pendingRequest)
@@ -256,9 +245,6 @@ $clearFilters = function () {
                                     @if ($c->scan_path)
                                         <a class="btn btn-sm btn-light icon-btn-sm" href="{{ route('files.show', ['cheque', $c->id]) }}" target="_blank" title="View picture"><i class="ri-attachment-2"></i></a>
                                     @endif
-
-                                    <button type="button" class="btn btn-sm {{ $c->taxes->isNotEmpty() ? 'btn-light-warning' : 'btn-light' }} icon-btn-sm" title="Taxes{{ $c->taxes->isNotEmpty() ? ': '.money($c->taxTotal()) : '' }}"
-                                        wire:click="$dispatch('cheque-taxes', { id: {{ $c->id }} })"><i class="ri-percent-line"></i></button>
 
                                     @if ($this->isAdmin)
                                         <button type="button" class="btn btn-sm btn-light icon-btn-sm" title="Edit" wire:click="$dispatch('cheque-edit', { id: {{ $c->id }} })"><i class="ri-edit-line"></i></button>
@@ -293,6 +279,4 @@ $clearFilters = function () {
             {{ $this->cheques->onEachSide(1)->links() }}
         </div>
     </div>
-
-    <livewire:cheques.taxes />
 </div>
