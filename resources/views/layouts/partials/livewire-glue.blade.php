@@ -5,7 +5,7 @@
       $this->dispatch('modal-hide', id: 'chequeModal')             -> Bootstrap modal close
     and offers window.amsConfirm() for SweetAlert2 confirmations.
 --}}
-<script>
+<script data-navigate-once>
     window.amsToast = function (type, message) {
         Swal.fire({
             toast: true,
@@ -242,7 +242,13 @@
         });
     });
 
-    @if (session('toast'))
-        document.addEventListener('DOMContentLoaded', () => window.amsToast(@js(session('toast.type', 'success')), @js(session('toast.message'))));
-    @endif
 </script>
+@if (session('toast'))
+    {{-- Runs on every page that brings one, also when opened without a reload. --}}
+    <script>
+        (() => {
+            const show = () => window.amsToast(@js(session('toast.type', 'success')), @js(session('toast.message')));
+            document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', show) : show();
+        })();
+    </script>
+@endif

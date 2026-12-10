@@ -18,7 +18,7 @@
     [data-ams-busy] { pointer-events: none; cursor: progress; }
     .btn[data-ams-busy], .page-link[data-ams-busy], .dropdown-item[data-ams-busy] { opacity: .7; }
 </style>
-<script>
+<script data-navigate-once>
     (() => {
         const PRESSABLE = 'button, a[href], .btn, .page-link, [role=button]';
         const SKIP = '[data-no-busy], [data-bs-toggle], [data-bs-dismiss], .btn-close, .swal2-container *, .ams-select *';

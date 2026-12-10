@@ -14,7 +14,8 @@
     @livewireStyles
 </head>
 
-<body>
+{{-- data-ams-app: a page of this layout, so Livewire can swap to it without a reload (layouts.partials.navigate). --}}
+<body data-ams-app>
     @include('layouts.partials.header')
     @include('layouts.partials.sidebar')
     @include('partials.preloader')
@@ -55,11 +56,12 @@
     </footer>
 
     @include('partials.vendor-scripts')
-    <script src="{{ asset('assets/libs/apexcharts/apexcharts.min.js') }}"></script>
+    <script src="{{ asset('assets/libs/apexcharts/apexcharts.min.js') }}" data-navigate-once></script>
     @include('layouts.partials.busy-buttons')
     @include('layouts.partials.livewire-glue')
+    @include('layouts.partials.navigate')
     @livewireScripts
-    <script type="module" src="{{ asset('assets/js/app.js') }}"></script>
+    <script type="module" src="{{ asset('assets/js/app.js') }}" data-navigate-once></script>
     @stack('scripts')
     @yield('js')
 </body>
