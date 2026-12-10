@@ -64,7 +64,8 @@ abstract class ApiController extends Controller
     /** Store an uploaded picture / PDF privately; null when none was sent. */
     protected function storeUpload(?UploadedFile $file, string $folder): ?string
     {
-        return $file?->store($folder.'/'.now()->format('Y/m'), 'local');
+        // A fresh name each time: the same upload can be stored for several rows (one bill for a batch).
+        return $file?->storeAs($folder.'/'.now()->format('Y/m'), \Illuminate\Support\Str::random(40).'.'.($file->guessExtension() ?: $file->getClientOriginalExtension()), 'local');
     }
 
     /** Validation rule for an uploaded picture or PDF. */

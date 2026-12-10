@@ -71,7 +71,9 @@ class PaymentController extends ApiController
 
     /**
      * Several payments together, all-or-nothing (the Pay Department page's table).
-     * rows[i][...] like a single payment, rows[i][receipt] optional. A failing row is reported as
+     * rows[i][...] like a single payment, rows[i][receipt] optional; a top-level receipt is the
+     * picture for every row without its own (e.g. one supplier bill for a batch of goods; each row
+     * keeps its own copy, so deleting one payment never removes another's picture). A failing row is reported as
      * errors["rows.i.<field>"] or errors["rows.i"]; a total-level problem (e.g. not enough cash for
      * all of them) as errors["amount"].
      */
@@ -82,11 +84,14 @@ class PaymentController extends ApiController
             throw ValidationException::withMessages(['rows' => 'Send 1 to 100 payments in rows[].']);
         }
 
+        $shared = $request->file('receipt');
+        $receiptOf = fn (int $i) => $request->file("rows.$i.receipt") ?? $shared;
+
         $clean = [];
         foreach (array_values($rows) as $i => $row) {
             $row = is_array($row) ? $row : [];
             try {
-                $clean[$i] = $this->validated($row + ['receipt' => $request->file("rows.$i.receipt")], $request);
+                $clean[$i] = $this->validated(['receipt' => $receiptOf($i)] + $row, $request);
             } catch (ValidationException $e) {
                 throw ValidationException::withMessages(collect($e->errors())->mapWithKeys(fn ($m, $f) => ["rows.$i.$f" => $m])->all());
             }
@@ -95,7 +100,7 @@ class PaymentController extends ApiController
         $stored = [];
         try {
             foreach ($clean as $i => $data) {
-                $clean[$i]['receipt_path'] = $stored[] = $this->storeUpload($request->file("rows.$i.receipt"), 'receipts');
+                $clean[$i]['receipt_path'] = $stored[] = $this->storeUpload($receiptOf($i), 'receipts');
             }
             $saved = $this->payments->savePayments($clean, $request->user());
         } catch (\Throwable $e) {

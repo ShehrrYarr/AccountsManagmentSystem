@@ -194,6 +194,42 @@ class ApiTest extends TestCase
         ]])->assertCreated()->assertJsonPath('data.0.company', null)->assertJsonPath('data.1.company.id', $this->company->id);
     }
 
+    public function test_a_goods_batch_with_one_bill_for_every_row(): void
+    {
+        $before = (string) $this->bank->fresh()->current_balance;
+        $kg = \App\Models\Unit::create(['name' => 'KG']);
+        $head = \App\Models\GoodsHead::create(['name' => 'Wheat products']);
+        $atta = \App\Models\GoodsItem::create(['goods_head_id' => $head->id, 'unit_id' => $kg->id, 'name' => 'Atta']);
+        $maida = \App\Models\GoodsItem::create(['goods_head_id' => $head->id, 'unit_id' => $kg->id, 'name' => 'Maida']);
+        $same = ['method' => 'goods', 'date' => now()->toDateString(), 'company_id' => $this->company->id, 'account_id' => $this->bank->id,
+            'supplier_id' => $this->supplier->id, 'on_credit' => '0', 'department_id' => $this->dept->id, 'goods_head_id' => $head->id];
+
+        $this->asAdmin();
+        // A bad row stops the whole batch, reported against that row.
+        $this->post('/api/v1/payments/batch', ['rows' => [
+            $same + ['goods_item_id' => $atta->id, 'quantity' => '10', 'unit_price' => '120', 'amount' => '1200'],
+            $same + ['goods_item_id' => $maida->id, 'quantity' => '5', 'unit_price' => '150', 'amount' => '0'],
+        ], 'receipt' => UploadedFile::fake()->image('bill.jpg')], ['Accept' => 'application/json'])
+            ->assertUnprocessable()->assertJsonValidationErrors('rows.1.amount');
+        $this->assertSame(0, Payment::count());
+        $this->assertSame([], Storage::disk('local')->allFiles('receipts'));
+
+        $this->post('/api/v1/payments/batch', ['rows' => [
+            $same + ['goods_item_id' => $atta->id, 'quantity' => '10', 'unit_price' => '120', 'amount' => '1200', 'notes' => 'Fine'],
+            $same + ['goods_item_id' => $maida->id, 'quantity' => '5', 'unit_price' => '150', 'amount' => '750'],
+        ], 'receipt' => UploadedFile::fake()->image('bill.jpg')], ['Accept' => 'application/json'])
+            ->assertCreated()->assertJsonCount(2, 'data');
+
+        $payments = Payment::orderBy('id')->get();
+        $this->assertSame([$atta->id, $maida->id], $payments->pluck('goods_item_id')->all());
+        $this->assertSame(\App\Support\Money::sub($before, '1950'), (string) $this->bank->fresh()->current_balance);
+        // Each row has its own copy of the bill; deleting one payment keeps the other's.
+        $this->assertNotNull($payments[0]->receipt_path);
+        $this->assertNotSame($payments[0]->receipt_path, $payments[1]->receipt_path);
+        $this->deleteJson("/api/v1/payments/{$payments[0]->id}")->assertSuccessful();
+        Storage::disk('local')->assertExists($payments[1]->receipt_path);
+    }
+
     public function test_advances_and_returns(): void
     {
         $this->asAdmin()->postJson('/api/v1/transfers', ['from_account_id' => $this->bank->id, 'to_account_id' => $this->agentBank->id, 'amount' => '20000', 'date' => now()->toDateString()])
