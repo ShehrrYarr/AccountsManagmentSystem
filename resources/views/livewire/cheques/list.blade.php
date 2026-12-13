@@ -119,21 +119,27 @@ $billTotals = computed(function () {
     ];
 });
 
-// A rate amount / GST cell typed in the table.
-$setFigure = function (int $id, string $field, ?string $value = null) {
+// A rate amount / GST cell typed in the table. Returns whether it saved (the cell shows a tick or flashes red).
+$setFigure = function (int $id, string $field, ?string $value = null): bool {
     $cheque = Cheque::visibleTo(auth()->user())->findOrFail($id);
-    if ($this->attempt(fn () => app(ChequeBillService::class)->setFigure($cheque, $field, $value, auth()->user())) !== false) {
-        unset($this->cheques, $this->billTotals);
+    if ($this->attempt(fn () => app(ChequeBillService::class)->setFigure($cheque, $field, $value, auth()->user())) === false) {
+        return false;
     }
+    unset($this->cheques, $this->billTotals);
+
+    return true;
 };
 
-// A tax cell typed in the table (empty clears it).
-$setTax = function (int $id, int $taxId, ?string $value = null) {
+// A tax cell typed in the table (empty clears it). Returns whether it saved.
+$setTax = function (int $id, int $taxId, ?string $value = null): bool {
     $cheque = Cheque::visibleTo(auth()->user())->findOrFail($id);
     $tax = Tax::findOrFail($taxId);
-    if ($this->attempt(fn () => app(ChequeBillService::class)->setTax($cheque, $tax, $value, auth()->user())) !== false) {
-        unset($this->cheques, $this->billTotals);
+    if ($this->attempt(fn () => app(ChequeBillService::class)->setTax($cheque, $tax, $value, auth()->user())) === false) {
+        return false;
     }
+    unset($this->cheques, $this->billTotals);
+
+    return true;
 };
 
 // "+ Tax": a tax from the Taxes list becomes a column (admin or agent; shared by everyone).
@@ -205,6 +211,23 @@ $clearFilters = function () {
 
 <div x-data="{
         open: null, top: 0, left: 0, arrow: 24, place: 'below',
+        // Typed cells: cell key => 'saving' | 'ok' | 'err'; busy = saves running per cheque; anyBusy = all of them.
+        cell: {}, busy: {}, anyBusy: 0,
+        async save(key, id, el, call) {
+            this.cell[key] = 'saving';
+            this.busy[id] = (this.busy[id] || 0) + 1;
+            this.anyBusy++;
+            let ok = false;
+            try { ok = (await call()) === true; } catch (e) { ok = false; }
+            this.busy[id]--;
+            this.anyBusy--;
+            if (! ok) el.value = el.defaultValue;
+            const state = this.cell[key] = ok ? 'ok' : 'err';
+            setTimeout(() => { if (this.cell[key] === state) delete this.cell[key]; }, ok ? 1500 : 1200);
+        },
+        cellClass(key) {
+            return { 'ams-saving': this.cell[key] === 'saving', 'ams-saved': this.cell[key] === 'ok', 'ams-failed': this.cell[key] === 'err' };
+        },
         // Open the pop-up under the clicked row (above it when there is no room), pointing at the click.
         show(id, row, e) {
             if (this.open === id) { this.open = null; return; }
@@ -317,19 +340,19 @@ $clearFilters = function () {
                                     <span class="fw-semibold">#{{ $c->cheque_number }}</span>
                                     @if ($pending)<i class="ri-time-line text-warning ms-1" title="{{ ucfirst($pending->action) }} waiting for the admin"></i>@endif
                                 </td>
-                                <td class="ams-cell"><input type="text" inputmode="decimal" class="ams-cell-input" value="{{ $c->rate_amount === null ? '' : number_format((float) $c->rate_amount, 2) }}" aria-label="Rate amount of cheque {{ $c->cheque_number }}" wire:key="rate-{{ $c->id }}-{{ $c->rate_amount }}"
-                                    x-on:change="$wire.setFigure({{ $c->id }}, 'rate_amount', $el.value)" x-on:focus="$el.select()" x-on:keydown.enter="$el.blur()" x-on:keydown.escape="$el.value = $el.defaultValue; $el.blur()"></td>
-                                <td class="ams-cell"><input type="text" inputmode="decimal" class="ams-cell-input" value="{{ $c->gst === null ? '' : number_format((float) $c->gst, 2) }}" aria-label="GST of cheque {{ $c->cheque_number }}" wire:key="gst-{{ $c->id }}-{{ $c->gst }}"
-                                    x-on:change="$wire.setFigure({{ $c->id }}, 'gst', $el.value)" x-on:focus="$el.select()" x-on:keydown.enter="$el.blur()" x-on:keydown.escape="$el.value = $el.defaultValue; $el.blur()"></td>
-                                <td class="money fw-semibold">{{ ($t = $c->billTotal()) === null ? '' : number_format((float) $t, 2) }}</td>
+                                <td class="ams-cell" wire:key="ratecell-{{ $c->id }}" :class="cellClass('r{{ $c->id }}')"><input type="text" inputmode="decimal" class="ams-cell-input" value="{{ $c->rate_amount === null ? '' : number_format((float) $c->rate_amount, 2) }}" aria-label="Rate amount of cheque {{ $c->cheque_number }}" wire:key="rate-{{ $c->id }}-{{ $c->rate_amount }}"
+                                    x-on:change="save('r{{ $c->id }}', {{ $c->id }}, $el, () => $wire.setFigure({{ $c->id }}, 'rate_amount', $el.value))" x-on:focus="$el.select()" x-on:keydown.enter="$el.blur()" x-on:keydown.escape="$el.value = $el.defaultValue; $el.blur()"></td>
+                                <td class="ams-cell" wire:key="gstcell-{{ $c->id }}" :class="cellClass('g{{ $c->id }}')"><input type="text" inputmode="decimal" class="ams-cell-input" value="{{ $c->gst === null ? '' : number_format((float) $c->gst, 2) }}" aria-label="GST of cheque {{ $c->cheque_number }}" wire:key="gst-{{ $c->id }}-{{ $c->gst }}"
+                                    x-on:change="save('g{{ $c->id }}', {{ $c->id }}, $el, () => $wire.setFigure({{ $c->id }}, 'gst', $el.value))" x-on:focus="$el.select()" x-on:keydown.enter="$el.blur()" x-on:keydown.escape="$el.value = $el.defaultValue; $el.blur()"></td>
+                                <td class="money fw-semibold" :class="{ 'ams-updating': busy[{{ $c->id }}] }">{{ ($t = $c->billTotal()) === null ? '' : number_format((float) $t, 2) }}</td>
                                 @foreach ($this->taxColumns as $tax)
                                     @php($tv = $taxOf[$tax->id]->amount ?? null)
-                                    <td class="ams-cell" wire:key="tax-{{ $c->id }}-{{ $tax->id }}"><input type="text" inputmode="decimal" class="ams-cell-input" value="{{ $tv === null ? '' : number_format((float) $tv, 2) }}" aria-label="{{ $tax->name }} of cheque {{ $c->cheque_number }}" wire:key="taxin-{{ $c->id }}-{{ $tax->id }}-{{ $tv }}"
-                                        x-on:change="$wire.setTax({{ $c->id }}, {{ $tax->id }}, $el.value)" x-on:focus="$el.select()" x-on:keydown.enter="$el.blur()" x-on:keydown.escape="$el.value = $el.defaultValue; $el.blur()"></td>
+                                    <td class="ams-cell" wire:key="tax-{{ $c->id }}-{{ $tax->id }}" :class="cellClass('t{{ $c->id }}-{{ $tax->id }}')"><input type="text" inputmode="decimal" class="ams-cell-input" value="{{ $tv === null ? '' : number_format((float) $tv, 2) }}" aria-label="{{ $tax->name }} of cheque {{ $c->cheque_number }}" wire:key="taxin-{{ $c->id }}-{{ $tax->id }}-{{ $tv }}"
+                                        x-on:change="save('t{{ $c->id }}-{{ $tax->id }}', {{ $c->id }}, $el, () => $wire.setTax({{ $c->id }}, {{ $tax->id }}, $el.value))" x-on:focus="$el.select()" x-on:keydown.enter="$el.blur()" x-on:keydown.escape="$el.value = $el.defaultValue; $el.blur()"></td>
                                 @endforeach
                                 <td class="money">{{ number_format((float) $c->amount, 2) }}</td>
                                 @php($bal = $c->billBalance())
-                                <td @class(['money fw-semibold', 'text-danger' => Money::isNegative($bal), 'text-success' => Money::isPositive($bal)])>{{ number_format((float) $bal, 2) }}</td>
+                                <td @class(['money fw-semibold', 'text-danger' => Money::isNegative($bal), 'text-success' => Money::isPositive($bal)]) :class="{ 'ams-updating': busy[{{ $c->id }}] }">{{ number_format((float) $bal, 2) }}</td>
                                 <td class="text-end text-muted"><i class="ri-more-2-fill" title="Details"></i></td>
                             </tr>
                         @empty
@@ -337,7 +360,7 @@ $clearFilters = function () {
                         @endforelse
                     </tbody>
                     @if ($this->cheques->total())
-                        <tfoot class="table-light fw-semibold">
+                        <tfoot class="table-light fw-semibold" :class="{ 'ams-updating': anyBusy }">
                             <tr>
                                 <td colspan="{{ 2 + ($departmentId ? 0 : 1) + ($companyId ? 0 : 1) }}">Total ({{ $this->cheques->total() }} {{ str('cheque')->plural($this->cheques->total()) }})</td>
                                 <td class="money">{{ number_format((float) $this->billTotals['rate'], 2) }}</td>
