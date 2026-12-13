@@ -76,7 +76,7 @@ class TaxesTest extends TestCase
     {
         $c = $this->cheque(['amount' => '108000']);
         $before = $this->balances();
-        $this->get('/cheques')->assertOk()->assertSeeInOrder(['Date', 'Department', 'Company', 'Cheque #', 'Rate amount', 'GST', 'Total'])->assertSee('Al-Noor Traders')->assertSee('Rate amount')->assertSee('GST')->assertSee('Tax A')->assertSee('Tax B')->assertSee('Add a tax column');
+        $this->get('/cheques')->assertOk()->assertSeeInOrder(['Date', 'Department', 'Company', 'Cheque #', 'Rate amount', 'GST', 'Total', 'Tax A', 'Tax B', 'Cheque amount', 'Balance'])->assertSee('Al-Noor Traders')->assertSee('Rate amount')->assertSee('GST')->assertSee('Tax A')->assertSee('Tax B')->assertSee('Add a tax column');
 
         Volt::test('cheques.list')
             ->call('setFigure', $c->id, 'rate_amount', '100,000')
@@ -96,6 +96,12 @@ class TaxesTest extends TestCase
         $this->assertSame(['5000.00', '500.50'], ChequeTax::orderBy('tax_id')->pluck('amount')->all());
         $this->assertSame($before, $this->balances(), 'a record only: nothing posted');
 
+        // Balance = cheque amount − total + all the taxes: 108,000 − 118,000 + 5,500.50.
+        $this->assertSame('-4499.50', $c->billBalance());
+        Volt::test('cheques.list')->assertSeeInOrder(['118,000.00', '5,000.00', '500.50', '108,000.00', '-4,499.50']);
+        // Totals: the setup cheque of 1,500,000 (nothing filled) adds its full amount.
+        $this->assertSame('1495500.50', Volt::test('cheques.list')->get('billTotals')['balance'] ?? null);
+
         // Changing and clearing.
         Volt::test('cheques.list')
             ->call('setTax', $c->id, $this->a->id, '4500')
@@ -104,6 +110,10 @@ class TaxesTest extends TestCase
         $this->assertSame(['4500.00'], ChequeTax::pluck('amount')->all());
         $this->assertNull($c->fresh()->gst);
         $this->assertSame('100000.00', $c->fresh()->billTotal());
+        $this->assertSame('12500.00', $c->fresh()->billBalance(), '108,000 − 100,000 + 4,500');
+
+        // With nothing filled in, the balance is the cheque amount.
+        $this->assertSame('100000.00', $this->cheque()->billBalance());
     }
 
     public function test_bad_amounts_are_refused(): void

@@ -85,6 +85,21 @@ class Cheque extends Model implements PostsToLedger
         return $this->rate_amount === null && $this->gst === null ? null : Money::add($this->rate_amount ?? '0', $this->gst ?? '0');
     }
 
+    /** Every tax on this cheque added up (all taxes, even ones turned off since). */
+    public function taxesTotal(): string
+    {
+        return Money::add('0', ...$this->chequeTaxes->pluck('amount')->all());
+    }
+
+    /**
+     * Cheque amount − total (rate + GST) + all its taxes. 0: the cheque matches the bill after
+     * taxes; below 0 the cheque is short of it, above 0 more than it. Empty rate / GST count as 0.
+     */
+    public function billBalance(): string
+    {
+        return Money::add(Money::sub($this->amount, $this->billTotal() ?? '0'), $this->taxesTotal());
+    }
+
     public function changeRequests(): HasMany
     {
         return $this->hasMany(ChequeChangeRequest::class);

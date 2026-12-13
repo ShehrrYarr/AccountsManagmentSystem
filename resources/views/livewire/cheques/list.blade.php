@@ -5,8 +5,8 @@
  * pagination. Embeddable on a company or department page via the locked ids.
  *
  * Each row is the cheque's bill: date, department, company, cheque no., then the rate amount, GST, their
- * total and one column per tax (from the Taxes list; "+ Tax" adds one). Those figures are typed
- * right in the cells by the admin or an agent and are a record only (no balances change).
+ * total and one column per tax (from the Taxes list; "+ Tax" adds one), then the cheque amount and
+ * the balance (cheque amount − total + all its taxes). Rate, GST and taxes are typed right in the cells by the admin or an agent and are a record only (no balances change).
  * Clicking a row opens a pop-up next to it with every other detail and the Edit / Delete buttons.
  *
  * The admin sees every cheque and edits / deletes directly. An agent sees only the cheques they
@@ -104,13 +104,18 @@ $billTotals = computed(function () {
     $ids = (clone $this->baseQuery)->select('cheques.id');
     $rate = Money::of((clone $this->baseQuery)->sum('rate_amount'));
     $gst = Money::of((clone $this->baseQuery)->sum('gst'));
+    $amount = Money::of((clone $this->baseQuery)->sum('amount'));
+    $taxes = ChequeTax::query()->whereIn('cheque_id', $ids)->groupBy('tax_id')
+        ->selectRaw('tax_id, SUM(amount) as total')->pluck('total', 'tax_id')->map(fn ($v) => Money::of($v));
+    $total = Money::add($rate, $gst);
 
     return [
         'rate' => $rate,
         'gst' => $gst,
-        'total' => Money::add($rate, $gst),
-        'taxes' => ChequeTax::query()->whereIn('cheque_id', $ids)->groupBy('tax_id')
-            ->selectRaw('tax_id, SUM(amount) as total')->pluck('total', 'tax_id')->map(fn ($v) => Money::of($v))->all(),
+        'total' => $total,
+        'taxes' => $taxes->all(),
+        'amount' => $amount,
+        'balance' => Money::add(Money::sub($amount, $total), ...$taxes->values()->all()),
     ];
 });
 
@@ -274,6 +279,8 @@ $clearFilters = function () {
                             @foreach ($this->taxColumns as $tax)
                                 <th class="money" wire:key="tax-head-{{ $tax->id }}">{{ $tax->name }}</th>
                             @endforeach
+                            <th class="money">Cheque amount</th>
+                            <th class="money" title="Cheque amount − Total + all the taxes">Balance</th>
                             <th class="text-end" style="width:1%">
                                 @if ($this->isAdmin)
                                     <button type="button" class="btn btn-sm btn-light-primary py-0 px-2 text-nowrap" data-no-busy title="Add a tax column"
@@ -309,10 +316,13 @@ $clearFilters = function () {
                                     <td class="ams-cell" wire:key="tax-{{ $c->id }}-{{ $tax->id }}"><input type="text" inputmode="decimal" class="ams-cell-input" value="{{ $tv === null ? '' : number_format((float) $tv, 2) }}" aria-label="{{ $tax->name }} of cheque {{ $c->cheque_number }}" wire:key="taxin-{{ $c->id }}-{{ $tax->id }}-{{ $tv }}"
                                         x-on:change="$wire.setTax({{ $c->id }}, {{ $tax->id }}, $el.value)" x-on:focus="$el.select()" x-on:keydown.enter="$el.blur()" x-on:keydown.escape="$el.value = $el.defaultValue; $el.blur()"></td>
                                 @endforeach
+                                <td class="money">{{ number_format((float) $c->amount, 2) }}</td>
+                                @php($bal = $c->billBalance())
+                                <td @class(['money fw-semibold', 'text-danger' => Money::isNegative($bal), 'text-success' => Money::isPositive($bal)])>{{ number_format((float) $bal, 2) }}</td>
                                 <td class="text-end text-muted"><i class="ri-more-2-fill" title="Details"></i></td>
                             </tr>
                         @empty
-                            <x-empty-row :colspan="6 + ($departmentId ? 0 : 1) + ($companyId ? 0 : 1) + $this->taxColumns->count()" icon="ri-bank-card-line" message="No cheques match these filters." />
+                            <x-empty-row :colspan="8 + ($departmentId ? 0 : 1) + ($companyId ? 0 : 1) + $this->taxColumns->count()" icon="ri-bank-card-line" message="No cheques match these filters." />
                         @endforelse
                     </tbody>
                     @if ($this->cheques->total())
@@ -325,6 +335,9 @@ $clearFilters = function () {
                                 @foreach ($this->taxColumns as $tax)
                                     <td class="money">{{ number_format((float) ($this->billTotals['taxes'][$tax->id] ?? 0), 2) }}</td>
                                 @endforeach
+                                <td class="money">{{ number_format((float) $this->billTotals['amount'], 2) }}</td>
+                                @php($bal = $this->billTotals['balance'])
+                                <td @class(['money', 'text-danger' => Money::isNegative($bal), 'text-success' => Money::isPositive($bal)])>{{ number_format((float) $bal, 2) }}</td>
                                 <td></td>
                             </tr>
                         </tfoot>
