@@ -2,17 +2,26 @@
 
 /**
  * Government cheque register (every cheque is already deposited): live filters, summary tiles,
- * pagination and row actions. Embeddable on a company or department page via the locked ids.
+ * pagination. Embeddable on a company or department page via the locked ids.
  *
- * The admin sees every cheque (with who received it) and edits / deletes directly. An agent sees
- * only the cheques they received; their edits and deletes become requests for the admin.
+ * Each row is the cheque's bill: date, department, cheque no., then the rate amount, GST, their
+ * total and one column per tax (from the Taxes list; "+ Tax" adds one). Those figures are typed
+ * right in the cells by the admin or an agent and are a record only (no balances change).
+ * Clicking a row opens a pop-up next to it with every other detail and the Edit / Delete buttons.
+ *
+ * The admin sees every cheque and edits / deletes directly. An agent sees only the cheques they
+ * received; their edits and deletes become requests for the admin.
  */
 
 use App\Livewire\Concerns\InteractsWithUi;
 use App\Models\Cheque;
 use App\Models\ChequeChangeRequest;
+use App\Models\ChequeTax;
+use App\Models\Tax;
 use App\Models\User;
 use App\Services\ChequeApprovalService;
+use App\Services\ChequeBillService;
+use App\Services\DirectoryService;
 use App\Services\ChequeService;
 use App\Support\Money;
 use App\Support\Options;
@@ -68,7 +77,7 @@ $baseQuery = computed(fn () => Cheque::query()
     }));
 
 $cheques = computed(fn () => (clone $this->baseQuery)
-    ->with(['company', 'department', 'depositAccount', 'receiver', 'pendingRequest', 'latestRequest'])
+    ->with(['company', 'department', 'depositAccount', 'receiver', 'pendingRequest', 'latestRequest', 'chequeTaxes'])
     ->orderBy($this->sortField, $this->sortDir)->orderByDesc('id')
     ->paginate($this->perPage, pageName: 'chequesPage'));
 
@@ -86,6 +95,61 @@ $summary = computed(function () {
         'filteredCharges' => Money::of((clone $this->baseQuery)->sum('bank_charges')),
     ];
 });
+
+// One column per tax that is turned on.
+$taxColumns = computed(fn () => Tax::active()->orderBy('name')->get());
+
+// Totals of the bill columns over the whole filtered list (every page).
+$billTotals = computed(function () {
+    $ids = (clone $this->baseQuery)->select('cheques.id');
+    $rate = Money::of((clone $this->baseQuery)->sum('rate_amount'));
+    $gst = Money::of((clone $this->baseQuery)->sum('gst'));
+
+    return [
+        'rate' => $rate,
+        'gst' => $gst,
+        'total' => Money::add($rate, $gst),
+        'taxes' => ChequeTax::query()->whereIn('cheque_id', $ids)->groupBy('tax_id')
+            ->selectRaw('tax_id, SUM(amount) as total')->pluck('total', 'tax_id')->map(fn ($v) => Money::of($v))->all(),
+    ];
+});
+
+// A rate amount / GST cell typed in the table.
+$setFigure = function (int $id, string $field, ?string $value = null) {
+    $cheque = Cheque::visibleTo(auth()->user())->findOrFail($id);
+    if ($this->attempt(fn () => app(ChequeBillService::class)->setFigure($cheque, $field, $value, auth()->user())) !== false) {
+        unset($this->cheques, $this->billTotals);
+    }
+};
+
+// A tax cell typed in the table (empty clears it).
+$setTax = function (int $id, int $taxId, ?string $value = null) {
+    $cheque = Cheque::visibleTo(auth()->user())->findOrFail($id);
+    $tax = Tax::findOrFail($taxId);
+    if ($this->attempt(fn () => app(ChequeBillService::class)->setTax($cheque, $tax, $value, auth()->user())) !== false) {
+        unset($this->cheques, $this->billTotals);
+    }
+};
+
+// "+ Tax": a new tax column (admin). A tax that exists but is turned off is turned back on.
+$addTax = function (string $name) {
+    abort_unless($this->isAdmin, 403);
+    $name = trim($name);
+    if ($name === '' || mb_strlen($name) > 100) {
+        $this->toast('error', 'Type a tax name (up to 100 letters).');
+
+        return;
+    }
+    $existing = Tax::query()->whereRaw('LOWER(name) = ?', [mb_strtolower($name)])->first();
+    if ($existing?->is_active) {
+        $this->toast('error', "{$existing->name} is already a column.");
+
+        return;
+    }
+    app(DirectoryService::class)->saveTax($existing, ['name' => $existing->name ?? $name, 'is_active' => true]);
+    unset($this->taxColumns);
+    $this->toast('success', ($existing ? "{$existing->name} turned back on" : "{$name} added").' as a column.');
+};
 
 $companyOptions = computed(fn () => Options::companies());
 $departmentOptions = computed(fn () => Options::departments());
@@ -136,7 +200,24 @@ $clearFilters = function () {
 
 ?>
 
-<div>
+<div x-data="{
+        open: null, top: 0, left: 0, arrow: 24, place: 'below',
+        // Open the pop-up under the clicked row (above it when there is no room), pointing at the click.
+        show(id, row, e) {
+            if (this.open === id) { this.open = null; return; }
+            this.open = id;
+            this.$nextTick(() => {
+                const pop = this.$root.querySelector(`[wire\\:key='pop-${id}']`);
+                const r = row.getBoundingClientRect();
+                const w = pop.offsetWidth, h = pop.offsetHeight;
+                const x = Math.min(Math.max(e.clientX, r.left + 16), r.right - 16);
+                this.left = Math.min(Math.max(x - w / 2, 8), innerWidth - w - 8);
+                this.arrow = Math.min(Math.max(x - this.left, 18), w - 18);
+                this.place = r.bottom + h + 12 > innerHeight && r.top - h - 12 > 0 ? 'above' : 'below';
+                this.top = this.place === 'below' ? r.bottom + 10 : r.top - h - 10;
+            });
+        },
+    }" x-on:keydown.escape.window="open = null" x-on:scroll.window="open = null" x-on:resize.window="open = null">
     <div class="row g-3 mb-4">
         <div class="col-sm-6 col-xl-4">
             <x-stat-card label="Deposited this month" :value="money($this->summary['monthAmount'])" icon="ri-checkbox-circle-line" color="success" :hint="$this->summary['monthCount'].' cheque(s) · '.now()->format('F Y')" />
@@ -179,95 +260,150 @@ $clearFilters = function () {
 
         <div class="card-body p-0">
             <div class="table-responsive" wire:loading.class="ams-loading" wire:target="search,filterCompany,filterDepartment,filterReceiver,from,to,sortBy,gotoPage,nextPage,previousPage,perPage">
-                {{-- Compact: one line per cheque; the details (cheque date, branch, slip, charges) are in tooltips. --}}
-                <table class="table table-sm table-hover align-middle mb-0 ams-table ams-compact">
+                {{-- The cheque's bill: rate, GST, total and one column per tax, typed in place. Click a row for everything else. --}}
+                <table class="table table-sm table-hover align-middle mb-0 ams-table ams-compact ams-bill">
                     <thead class="table-light">
                         <tr>
-                            <x-sort-th field="date" :sort="$sortField" :dir="$sortDir" class="d-none d-md-table-cell">Date</x-sort-th>
+                            <x-sort-th field="date" :sort="$sortField" :dir="$sortDir">Date</x-sort-th>
+                            @unless ($departmentId)<th>Department</th>@endunless
                             <x-sort-th field="cheque_number" :sort="$sortField" :dir="$sortDir">Cheque #</x-sort-th>
-                            @unless ($departmentId)<th class="d-none d-md-table-cell">Department</th>@endunless
-                            @unless ($companyId)<th class="d-none d-md-table-cell">Company</th>@endunless
-                            <th class="d-none d-lg-table-cell">Deposited into</th>
-                            @if ($this->isAdmin)<th class="d-none d-xl-table-cell">Received by</th>@endif
-                            <x-sort-th field="amount" :sort="$sortField" :dir="$sortDir" class="money d-none d-md-table-cell">Amount</x-sort-th>
-                            <th class="text-end">Actions</th>
+                            <th class="money">Rate amount</th>
+                            <th class="money">GST</th>
+                            <th class="money">Total</th>
+                            @foreach ($this->taxColumns as $tax)
+                                <th class="money" wire:key="tax-head-{{ $tax->id }}">{{ $tax->name }}</th>
+                            @endforeach
+                            <th class="text-end" style="width:1%">
+                                @if ($this->isAdmin)
+                                    <button type="button" class="btn btn-sm btn-light-primary py-0 px-2 text-nowrap" data-no-busy title="Add a tax column"
+                                        x-on:click="Swal.fire({ title: 'New tax column', input: 'text', inputPlaceholder: 'e.g. Income Tax', showCancelButton: true, confirmButtonText: 'Add', customClass: { confirmButton: 'btn btn-primary me-2', cancelButton: 'btn btn-light' }, buttonsStyling: false, inputValidator: v => ! v.trim() && 'Type the tax name' }).then(r => r.isConfirmed && $wire.addTax(r.value))"><i class="ri-add-line"></i> Tax</button>
+                                @endif
+                            </th>
                         </tr>
                     </thead>
                     <tbody>
                         @forelse ($this->cheques as $c)
-                            @php($chequeInfo = collect(['Cheque date '.$c->cheque_date->format('d M Y'), $c->issuing_branch ? 'Branch '.$c->issuing_branch : $c->issuing_bank])->filter()->implode(' · '))
-                            <tr wire:key="cheque-{{ $c->id }}">
-                                <td class="d-none d-md-table-cell">{{ $c->date->format('d M Y') }}</td>
-                                <td class="ams-wrap-sm">
-                                    <span class="fw-semibold" title="{{ $chequeInfo }}">#{{ $c->cheque_number }}</span>
-                                    {{-- Phones: the other columns folded into this cell --}}
-                                    <div class="d-md-none fs-12">
-                                        <div class="fw-medium">{{ $c->department->name }}</div>
-                                        <div class="text-muted">{{ $c->company->name }} → {{ $c->depositAccount?->shortLabel() }}</div>
-                                        <div><span class="fw-semibold">{{ money($c->amount) }}</span> · {{ $c->date->format('d M Y') }}</div>
-                                    </div>
-                                </td>
+                            @php($taxOf = $c->chequeTaxes->keyBy('tax_id'))
+                            @php($pending = $c->pendingRequest)
+                            <tr wire:key="cheque-{{ $c->id }}" class="ams-bill-row" :class="open === {{ $c->id }} && 'table-active'"
+                                x-on:click="if (! $event.target.closest('input, button, a')) show({{ $c->id }}, $el, $event)">
+                                <td>{{ $c->date->format('d M Y') }}</td>
                                 @unless ($departmentId)
-                                    <td class="d-none d-md-table-cell ams-cut" title="{{ $c->department->name }}">
-                                        @if ($this->isAdmin)
-                                            <a href="{{ route('departments.show', $c->department_id) }}" class="text-body">{{ $c->department->name }}</a>
-                                        @else
-                                            {{ $c->department->name }}
-                                        @endif
-                                    </td>
+                                    <td class="ams-cut" title="{{ $c->department->name }}">{{ $c->department->name }}</td>
                                 @endunless
-                                @unless ($companyId)
-                                    <td class="d-none d-md-table-cell ams-cut" title="{{ $c->company->name }}">
-                                        @if ($this->isAdmin)
-                                            <a href="{{ route('companies.show', $c->company_id) }}" class="text-body">{{ $c->company->name }}</a>
-                                        @else
-                                            {{ $c->company->name }}
-                                        @endif
-                                    </td>
-                                @endunless
-                                <td class="d-none d-lg-table-cell ams-cut" title="{{ $c->deposit_reference ? 'Slip '.$c->deposit_reference : '' }}">{{ $c->depositAccount?->shortLabel() }}</td>
-                                @if ($this->isAdmin)<td class="d-none d-xl-table-cell ams-cut text-muted">{{ $c->receiver?->name ?? '—' }}</td>@endif
-                                <td class="money d-none d-md-table-cell">
-                                    <span class="fw-semibold">{{ money($c->amount) }}</span>
-                                    @if (Money::isPositive($c->bank_charges))<i class="ri-scissors-cut-line text-muted ms-1" title="Bank charges {{ money($c->bank_charges) }}"></i>@endif
+                                <td>
+                                    <span class="fw-semibold">#{{ $c->cheque_number }}</span>
+                                    @if ($pending)<i class="ri-time-line text-warning ms-1" title="{{ ucfirst($pending->action) }} waiting for the admin"></i>@endif
                                 </td>
-                                <td class="text-end text-nowrap">
-                                    @php($pending = $c->pendingRequest)
-                                    @php($latest = $c->latestRequest)
-                                    @if ($pending)
-                                        @if ($this->isAdmin)
-                                            <a href="{{ route('approvals.index') }}" class="badge bg-warning-subtle text-warning me-1" title="An agent asked to {{ $pending->action }} this cheque">{{ ucfirst($pending->action) }} pending</a>
-                                        @else
-                                            <span class="badge bg-warning-subtle text-warning me-1" title="Waiting for the admin">{{ ucfirst($pending->action) }} pending</span>
-                                        @endif
-                                    @elseif (! $this->isAdmin && $latest?->status === ChequeChangeRequest::REJECTED)
-                                        <span class="badge bg-danger-subtle text-danger me-1" title="{{ $latest->decision_note ?: 'No reason given' }}">{{ ucfirst($latest->action) }} rejected</span>
-                                    @endif
-
-                                    @if ($c->scan_path)
-                                        <a class="btn btn-sm btn-light icon-btn-sm" href="{{ route('files.show', ['cheque', $c->id]) }}" target="_blank" title="View picture"><i class="ri-attachment-2"></i></a>
-                                    @endif
-
-                                    @if ($this->isAdmin)
-                                        <button type="button" class="btn btn-sm btn-light icon-btn-sm" title="Edit" wire:click="$dispatch('cheque-edit', { id: {{ $c->id }} })"><i class="ri-edit-line"></i></button>
-                                        <button type="button" class="btn btn-sm btn-light-danger icon-btn-sm" title="Delete"
-                                            x-on:click="amsConfirm(@js('Delete cheque #'.$c->cheque_number.'? It will be removed from the bank and the department ledger.'), 'Delete').then(ok => ok && $wire.delete({{ $c->id }}))"><i class="ri-delete-bin-line"></i></button>
-                                    @elseif ($pending)
-                                        <button type="button" class="btn btn-sm btn-light icon-btn-sm" title="Withdraw my request"
-                                            x-on:click="amsConfirm('Withdraw your request for this cheque?', 'Withdraw').then(ok => ok && $wire.withdrawRequest({{ $pending->id }}))"><i class="ri-arrow-go-back-line"></i></button>
-                                    @else
-                                        <button type="button" class="btn btn-sm btn-light icon-btn-sm" title="Ask the admin to edit" wire:click="$dispatch('cheque-edit', { id: {{ $c->id }} })"><i class="ri-edit-line"></i></button>
-                                        <button type="button" class="btn btn-sm btn-light-danger icon-btn-sm" title="Ask the admin to delete"
-                                            x-on:click="amsConfirm(@js('Ask the admin to delete cheque #'.$c->cheque_number.'? It stays until the admin approves.'), 'Send request').then(ok => ok && $wire.requestDelete({{ $c->id }}))"><i class="ri-delete-bin-line"></i></button>
-                                    @endif
-                                </td>
+                                <td class="ams-cell"><input type="text" inputmode="decimal" class="ams-cell-input" value="{{ $c->rate_amount === null ? '' : number_format((float) $c->rate_amount, 2) }}" aria-label="Rate amount of cheque {{ $c->cheque_number }}" wire:key="rate-{{ $c->id }}-{{ $c->rate_amount }}"
+                                    x-on:change="$wire.setFigure({{ $c->id }}, 'rate_amount', $el.value)" x-on:focus="$el.select()" x-on:keydown.enter="$el.blur()" x-on:keydown.escape="$el.value = $el.defaultValue; $el.blur()"></td>
+                                <td class="ams-cell"><input type="text" inputmode="decimal" class="ams-cell-input" value="{{ $c->gst === null ? '' : number_format((float) $c->gst, 2) }}" aria-label="GST of cheque {{ $c->cheque_number }}" wire:key="gst-{{ $c->id }}-{{ $c->gst }}"
+                                    x-on:change="$wire.setFigure({{ $c->id }}, 'gst', $el.value)" x-on:focus="$el.select()" x-on:keydown.enter="$el.blur()" x-on:keydown.escape="$el.value = $el.defaultValue; $el.blur()"></td>
+                                <td class="money fw-semibold">{{ ($t = $c->billTotal()) === null ? '' : number_format((float) $t, 2) }}</td>
+                                @foreach ($this->taxColumns as $tax)
+                                    @php($tv = $taxOf[$tax->id]->amount ?? null)
+                                    <td class="ams-cell" wire:key="tax-{{ $c->id }}-{{ $tax->id }}"><input type="text" inputmode="decimal" class="ams-cell-input" value="{{ $tv === null ? '' : number_format((float) $tv, 2) }}" aria-label="{{ $tax->name }} of cheque {{ $c->cheque_number }}" wire:key="taxin-{{ $c->id }}-{{ $tax->id }}-{{ $tv }}"
+                                        x-on:change="$wire.setTax({{ $c->id }}, {{ $tax->id }}, $el.value)" x-on:focus="$el.select()" x-on:keydown.enter="$el.blur()" x-on:keydown.escape="$el.value = $el.defaultValue; $el.blur()"></td>
+                                @endforeach
+                                <td class="text-end text-muted"><i class="ri-more-2-fill" title="Details"></i></td>
                             </tr>
                         @empty
-                            <x-empty-row :colspan="8" icon="ri-bank-card-line" message="No cheques match these filters." />
+                            <x-empty-row :colspan="7 + $this->taxColumns->count()" icon="ri-bank-card-line" message="No cheques match these filters." />
                         @endforelse
                     </tbody>
+                    @if ($this->cheques->total())
+                        <tfoot class="table-light fw-semibold">
+                            <tr>
+                                <td colspan="{{ $departmentId ? 2 : 3 }}">Total ({{ $this->cheques->total() }} {{ str('cheque')->plural($this->cheques->total()) }})</td>
+                                <td class="money">{{ number_format((float) $this->billTotals['rate'], 2) }}</td>
+                                <td class="money">{{ number_format((float) $this->billTotals['gst'], 2) }}</td>
+                                <td class="money">{{ number_format((float) $this->billTotals['total'], 2) }}</td>
+                                @foreach ($this->taxColumns as $tax)
+                                    <td class="money">{{ number_format((float) ($this->billTotals['taxes'][$tax->id] ?? 0), 2) }}</td>
+                                @endforeach
+                                <td></td>
+                            </tr>
+                        </tfoot>
+                    @endif
                 </table>
             </div>
+
+            {{-- The pop-up pointing at the clicked row: every other detail of the cheque and its buttons. --}}
+            @foreach ($this->cheques as $c)
+                @php($pending = $c->pendingRequest)
+                @php($latest = $c->latestRequest)
+                <div class="card shadow-lg ams-popover" x-cloak x-show="open === {{ $c->id }}" x-transition.opacity.duration.100ms wire:key="pop-{{ $c->id }}"
+                    :class="place" :style="{ top: top + 'px', left: left + 'px', '--arrow': arrow + 'px' }" x-on:click.outside="if (! $event.target.closest('.ams-bill-row')) open = null"
+                    role="dialog" aria-label="Cheque {{ $c->cheque_number }} details">
+                    <div class="card-header d-flex align-items-center gap-2 py-2">
+                        <div class="me-auto">
+                            <div class="fw-semibold">Cheque #{{ $c->cheque_number }}</div>
+                            <div class="fs-12 text-muted">{{ $c->department->name }}</div>
+                        </div>
+                        <div class="fw-bold fs-16">{{ money($c->amount) }}</div>
+                        <button type="button" class="btn-close ms-2" aria-label="Close" x-on:click="open = null"></button>
+                    </div>
+                    <div class="card-body py-2 fs-13">
+                        <dl class="row mb-0 ams-popover-list">
+                            <dt class="col-5">Company</dt>
+                            <dd class="col-7">@if ($this->isAdmin)<a href="{{ route('companies.show', $c->company_id) }}">{{ $c->company->name }}</a>@else{{ $c->company->name }}@endif</dd>
+                            <dt class="col-5">Department</dt>
+                            <dd class="col-7">@if ($this->isAdmin)<a href="{{ route('departments.show', $c->department_id) }}">{{ $c->department->name }}</a>@else{{ $c->department->name }}@endif</dd>
+                            <dt class="col-5">Deposited into</dt>
+                            <dd class="col-7">{{ $c->depositAccount?->shortLabel() ?? '—' }}</dd>
+                            <dt class="col-5">Deposited on</dt>
+                            <dd class="col-7">{{ $c->date->format('d M Y') }}</dd>
+                            <dt class="col-5">Cheque date</dt>
+                            <dd class="col-7">{{ $c->cheque_date->format('d M Y') }} <span class="text-muted">(valid to {{ \App\Models\Cheque::expiryFor($c->cheque_date)->format('d M Y') }})</span></dd>
+                            @if ($c->issuing_branch || $c->issuing_bank)
+                                <dt class="col-5">Issuing branch</dt>
+                                <dd class="col-7">{{ $c->issuing_branch ?: $c->issuing_bank }}</dd>
+                            @endif
+                            <dt class="col-5">Deposit slip</dt>
+                            <dd class="col-7">{{ $c->deposit_reference ?: '—' }}</dd>
+                            <dt class="col-5">Cheque amount</dt>
+                            <dd class="col-7 fw-semibold">{{ money($c->amount) }}</dd>
+                            <dt class="col-5">Bank charges</dt>
+                            <dd class="col-7">{{ money($c->bank_charges) }}</dd>
+                            <dt class="col-5">Net into bank</dt>
+                            <dd class="col-7">{{ money($c->netDeposit()) }}</dd>
+                            @if ($this->isAdmin)
+                                <dt class="col-5">Received by</dt>
+                                <dd class="col-7">{{ $c->receiver?->name ?? '—' }}</dd>
+                            @endif
+                            @if ($c->notes)
+                                <dt class="col-5">Notes</dt>
+                                <dd class="col-7">{{ $c->notes }}</dd>
+                            @endif
+                        </dl>
+                        @if ($pending)
+                            <div class="alert alert-warning py-1 px-2 mt-2 mb-0 fs-12">{{ ucfirst($pending->action) }} pending{{ $this->isAdmin ? ' (asked by an agent)' : '' }}: waiting for the admin.
+                                @if ($this->isAdmin)<a href="{{ route('approvals.index') }}">Open approvals</a>@endif
+                            </div>
+                        @elseif (! $this->isAdmin && $latest?->status === ChequeChangeRequest::REJECTED)
+                            <div class="alert alert-danger py-1 px-2 mt-2 mb-0 fs-12">{{ ucfirst($latest->action) }} rejected: {{ $latest->decision_note ?: 'no reason given' }}</div>
+                        @endif
+                    </div>
+                    <div class="card-footer d-flex flex-wrap gap-2 py-2">
+                        @if ($c->scan_path)
+                            <a class="btn btn-sm btn-light" href="{{ route('files.show', ['cheque', $c->id]) }}" target="_blank"><i class="ri-image-line me-1"></i>Picture</a>
+                        @endif
+                        <span class="me-auto"></span>
+                        @if ($this->isAdmin)
+                            <button type="button" class="btn btn-sm btn-light" x-on:click="open = null; $dispatch('cheque-edit', { id: {{ $c->id }} })"><i class="ri-edit-line me-1"></i>Edit</button>
+                            <button type="button" class="btn btn-sm btn-light-danger"
+                                x-on:click="amsConfirm(@js('Delete cheque #'.$c->cheque_number.'? It will be removed from the bank and the department ledger.'), 'Delete').then(ok => ok && (open = null, $wire.delete({{ $c->id }})))"><i class="ri-delete-bin-line me-1"></i>Delete</button>
+                        @elseif ($pending)
+                            <button type="button" class="btn btn-sm btn-light"
+                                x-on:click="amsConfirm('Withdraw your request for this cheque?', 'Withdraw').then(ok => ok && $wire.withdrawRequest({{ $pending->id }}))"><i class="ri-arrow-go-back-line me-1"></i>Withdraw request</button>
+                        @else
+                            <button type="button" class="btn btn-sm btn-light" x-on:click="open = null; $dispatch('cheque-edit', { id: {{ $c->id }} })"><i class="ri-edit-line me-1"></i>Ask to edit</button>
+                            <button type="button" class="btn btn-sm btn-light-danger"
+                                x-on:click="amsConfirm(@js('Ask the admin to delete cheque #'.$c->cheque_number.'? It stays until the admin approves.'), 'Send request').then(ok => ok && $wire.requestDelete({{ $c->id }}))"><i class="ri-delete-bin-line me-1"></i>Ask to delete</button>
+                        @endif
+                    </div>
+                </div>
+            @endforeach
         </div>
         <div class="card-footer d-flex flex-wrap align-items-center gap-3">
             <div class="text-muted fs-13 me-auto">

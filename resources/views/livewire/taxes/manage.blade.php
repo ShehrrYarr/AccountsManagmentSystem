@@ -1,8 +1,8 @@
 <?php
 
 /**
- * Taxes: the govt taxes paid on supplier payments and for departments (Pay Tax), with how much was paid on each (filter by period and
- * company). Add, rename, turn off; a tax that was never used can be deleted.
+ * Taxes: the govt taxes paid on supplier payments (with how much was paid on each; filter by period and
+ * company), and the tax columns of the Govt Cheques table (one column per tax that is turned on). Add, rename, turn off; a tax that was never used can be deleted.
  */
 
 use App\Livewire\Concerns\InteractsWithUi;
@@ -67,7 +67,7 @@ $save = function () {
 $toggle = function (int $id) {
     $tax = Tax::findOrFail($id);
     $tax->update(['is_active' => ! $tax->is_active]);
-    $this->toast('success', $tax->name.($tax->is_active ? ' turned on.' : ' turned off: it is no longer offered on new payments.'));
+    $this->toast('success', $tax->name.($tax->is_active ? ' turned on.' : ' turned off: it is no longer offered on new payments, and its Govt Cheques column is hidden.'));
     unset($this->rows);
 };
 
@@ -76,7 +76,7 @@ $delete = function (int $id) {
     $tax = Tax::findOrFail($id);
     if ($tax->isUsed()) {
         $tax->update(['is_active' => false]);
-        $this->toast('success', $tax->name.' was used on payments, so it was turned off instead.');
+        $this->toast('success', $tax->name.' was used on payments or cheques, so it was turned off instead.');
     } else {
         $tax->delete();
         $this->toast('success', $tax->name.' deleted.');
@@ -90,7 +90,7 @@ $delete = function (int $id) {
     <div class="row g-3 mb-3">
         <div class="col-sm-6 col-xl-4">
             <x-stat-card label="Taxes paid{{ $from || $to ? ' in the period' : '' }}" :value="money($this->total)" icon="ri-percent-line" color="danger"
-                hint="On supplier payments and paid for departments (Pay Tax)" />
+                hint="Paid on supplier payments" />
         </div>
     </div>
 
@@ -140,7 +140,7 @@ $delete = function (int $id) {
                                 </td>
                             </tr>
                         @empty
-                            <x-empty-row :colspan="4" icon="ri-percent-line" message="No taxes yet. Add one here, or with + New tax on the Pay Tax / Pay Supplier pages." />
+                            <x-empty-row :colspan="4" icon="ri-percent-line" message="No taxes yet. Add one here, with + Tax on Govt Cheques, or with + New tax on Pay Supplier." />
                         @endforelse
                     </tbody>
                 </table>

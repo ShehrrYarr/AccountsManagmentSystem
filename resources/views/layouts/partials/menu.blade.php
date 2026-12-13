@@ -16,17 +16,9 @@
         return '<li class="slide"><a href="'.e($path($route)).'" class="side-menu__item'.$active.'" role="menuitem">'.e($label).'</a></li>';
     };
     $isAdmin = auth()->user()?->isAdmin();
-    $pending = $isAdmin ? \App\Models\ChequeChangeRequest::pending()->count() + \App\Models\PaymentChangeRequest::pending()->count() + \App\Models\TaxPaymentChangeRequest::pending()->count() + \App\Models\Transfer::pending()->count() : 0;
+    $pending = $isAdmin ? \App\Models\ChequeChangeRequest::pending()->count() + \App\Models\PaymentChangeRequest::pending()->count() + \App\Models\Transfer::pending()->count() : 0;
 @endphp
 <ul class="main-menu" id="all-menu-items" role="menu">
-    @if (auth()->user()?->isDepartment())
-        {{-- A department's own login: its dashboard and ledger only. --}}
-        <li class="menu-title" role="presentation">{{ \Illuminate\Support\Str::limit(auth()->user()->department?->name ?? 'Department', 28) }}</li>
-        {!! $item('department.dashboard', 'ri-dashboard-3-line', 'Dashboard') !!}
-        {!! $item('department.ledger', 'ri-book-open-line', 'Ledger') !!}
-        <li class="menu-title" role="presentation">Account</li>
-        {!! $item('profile', 'ri-user-settings-line', 'My Profile') !!}
-    @else
     @if ($isAdmin)
         <li class="menu-title" role="presentation">Overview</li>
         {!! $item('dashboard', 'ri-dashboard-3-line', 'Dashboard') !!}
@@ -46,7 +38,6 @@
             @if ($isAdmin)
                 {!! $sub('supplier-payments.create', 'Pay Supplier') !!}
             @endif
-            {!! $sub('tax-payments.create', 'Pay Tax') !!}
         </ul>
     </li>
 
@@ -77,7 +68,6 @@
         {!! $item('reports.supplier-payments', 'ri-store-2-line', 'Supplier Payments Report', 'reports.supplier-payments*') !!}
         {!! $item('reports.bank-statements', 'ri-file-list-3-line', 'Bank Statements', 'reports.bank-statements*') !!}
     @endif
-    {!! $item('reports.tax-payments', 'ri-percent-line', 'Tax Payments') !!}
 
     <li class="menu-title" role="presentation">Money In</li>
     {!! $item('cheques.index', 'ri-bank-card-line', $isAdmin ? 'Govt Cheques' : 'My Govt Cheques') !!}
@@ -115,6 +105,5 @@
         <li class="menu-title" role="presentation">Administration</li>
         {!! $item('users.index', 'ri-team-line', 'Users & Agents', 'users.*') !!}
         {!! $item('audit.index', 'ri-history-line', 'Audit Log', 'audit.*') !!}
-    @endif
     @endif
 </ul>

@@ -37,8 +37,7 @@ $login = function () {
     session()->regenerate();
     Auth::user()->forceFill(['last_login_at' => now()])->saveQuietly();
 
-    // A department login always starts on its own dashboard (an older "intended" page isn't theirs).
-    Auth::user()->isDepartment() ? $this->redirect(route('home')) : $this->redirectIntended(route('home'));
+    $this->redirectIntended(route('home'));
 };
 
 ?>

@@ -25,30 +25,18 @@ Route::middleware('guest')->group(function () {
 
 /*
 |--------------------------------------------------------------------------
-| Application: signed-in, active administrators, agents and department logins
+| Application: signed-in, active administrators and agents
 |--------------------------------------------------------------------------
 | Agents get only their govt cheques, their department payments, their own accounts and
-| their profile; everything else is for administrators. A department login gets only its
-| own area below (RestrictDepartmentLogins answers 403 everywhere else).
+| their profile; everything else is for administrators.
 */
-Route::middleware(['auth', 'active', 'department.scope'])->group(function () {
+Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 
     // Named-route redirect keeps the sub-path (/ams) — Route::redirect('/', '/dashboard')
     // emits a bare "/dashboard" and would leave the app.
-    Route::get('/', fn () => redirect()->route(match (true) {
-        auth()->user()->isAdmin() => 'dashboard',
-        auth()->user()->isDepartment() => 'department.dashboard',
-        default => 'cheques.index',
-    }))->name('home');
+    Route::get('/', fn () => redirect()->route(auth()->user()->isAdmin() ? 'dashboard' : 'cheques.index'))->name('home');
     Route::view('/profile', 'ams.profile')->name('profile');
-
-    // A department's own login: its dashboard and ledger (read only), with print / PDF / Excel.
-    Route::middleware('can:department')->prefix('department')->name('department.')->group(function () {
-        Route::view('/', 'ams.department.dashboard')->name('dashboard');
-        Route::view('/ledger', 'ams.department.ledger')->name('ledger');
-        Route::get('/ledger/{format}', [\App\Http\Controllers\DepartmentPortalController::class, 'export'])->whereIn('format', ['print', 'pdf', 'csv'])->name('ledger.export');
-    });
 
     // Govt cheques (an agent sees only the cheques they received)
     Route::view('/cheques', 'ams.cheques.index')->name('cheques.index');
@@ -58,8 +46,6 @@ Route::middleware(['auth', 'active', 'department.scope'])->group(function () {
     Route::view('/payments', 'ams.payments.index')->name('payments.index');
     Route::view('/payments/pay', 'ams.payments.create')->name('payments.create');
 
-    // Govt taxes paid for departments (agents too, from their own banks)
-    Route::view('/tax-payments/pay', 'ams.tax-payments.create')->name('tax-payments.create');
     Route::view('/my-accounts', 'ams.my-accounts')->name('my-accounts');
     Route::get('/my-accounts/{account}', function (Account $account) {
         abort_unless($account->agent_id === auth()->id(), 403);
@@ -78,7 +64,7 @@ Route::middleware(['auth', 'active', 'department.scope'])->group(function () {
     Route::get('/statements/{kind}/{id}/csv', [StatementController::class, 'csv'])
         ->whereIn('kind', StatementService::KINDS)->whereNumber('id')->name('statements.csv');
 
-    // Reports: the admin sees them all; an agent the cheques, department payments and tax payments they entered.
+    // Reports: the admin sees them all; an agent the cheques and department payments they entered.
     foreach (array_keys(\App\Services\ReportService::REPORTS) as $report) {
         Route::view('/reports/'.$report, 'ams.reports.show', ['report' => $report])->name('reports.'.$report);
     }

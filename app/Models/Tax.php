@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-/** A kind of govt tax (e.g. "Withholding tax"), paid on supplier payments or for a department (Pay Tax). Only the name is kept. */
+/** A kind of govt tax (e.g. "Withholding tax"): paid on supplier payments, and a column on the Govt Cheques table. Only the name is kept. */
 class Tax extends Model
 {
     use Auditable;
@@ -24,15 +24,15 @@ class Tax extends Model
         return $this->hasMany(PaymentTax::class);
     }
 
-    public function taxPayments(): HasMany
+    public function chequeTaxes(): HasMany
     {
-        return $this->hasMany(TaxPayment::class);
+        return $this->hasMany(ChequeTax::class);
     }
 
-    /** Used anywhere (deleted tax payments too, which still point at it): then it can only be turned off. */
+    /** Used anywhere (on a payment or a cheque): then it can only be turned off. */
     public function isUsed(): bool
     {
-        return $this->paymentTaxes()->exists() || $this->taxPayments()->withTrashed()->exists();
+        return $this->paymentTaxes()->exists() || $this->chequeTaxes()->exists();
     }
 
     public function scopeActive(Builder $q): Builder

@@ -23,6 +23,9 @@ use Illuminate\Support\Carbon;
  *
  *   Dr Bank (amount − charges)
  *   Dr Bank charges            / Cr Department (full amount)
+ *
+ * The bill's figures are kept with it as a record only (no postings): rate amount, GST
+ * (total = rate + GST) and its taxes, one amount per tax (ChequeTax), typed in the Govt Cheques table.
  */
 class Cheque extends Model implements PostsToLedger
 {
@@ -34,6 +37,7 @@ class Cheque extends Model implements PostsToLedger
     protected $fillable = [
         'company_id', 'department_id', 'cheque_number', 'issuing_branch', 'amount', 'cheque_date',
         'date', 'deposit_account_id', 'bank_charges', 'deposit_reference', 'scan_path', 'notes', 'created_by',
+        'rate_amount', 'gst',
     ];
 
     protected function casts(): array
@@ -41,6 +45,8 @@ class Cheque extends Model implements PostsToLedger
         return [
             'amount' => 'decimal:2',
             'bank_charges' => 'decimal:2',
+            'rate_amount' => 'decimal:2',
+            'gst' => 'decimal:2',
             'cheque_date' => 'date',
             'date' => 'date',
         ];
@@ -65,6 +71,18 @@ class Cheque extends Model implements PostsToLedger
     public function receiver(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
+    }
+
+    /** The taxes on this cheque's bill, one per tax name. */
+    public function chequeTaxes(): HasMany
+    {
+        return $this->hasMany(ChequeTax::class);
+    }
+
+    /** Rate amount + GST; null while neither is filled in. */
+    public function billTotal(): ?string
+    {
+        return $this->rate_amount === null && $this->gst === null ? null : Money::add($this->rate_amount ?? '0', $this->gst ?? '0');
     }
 
     public function changeRequests(): HasMany

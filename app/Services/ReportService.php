@@ -14,7 +14,6 @@ use App\Models\JournalLedgerEntry;
 use App\Models\Payment;
 use App\Models\Supplier;
 use App\Models\SupplierPayment;
-use App\Models\TaxPayment;
 use App\Models\User;
 use App\Support\Money;
 use Illuminate\Database\Eloquent\Builder;
@@ -30,12 +29,10 @@ use Illuminate\Support\Collection;
  *   department-payments  totals by department, type and goods head, then every payment
  *   supplier-payments    per supplier: owed at the start, bought, paid, owed; then every payment
  *   bank-statements      per company bank (and the admin's cash): opening, in, out, closing
- *   tax-payments         govt taxes paid for departments (Pay Tax): by department and tax, then
- *                        every entry; its rows carry '_actions' (edit / delete on screen only)
  *
  * Filters: $companyId null = all, a company id, or Balances::NONE (0) = no company (what the
  * admin's cash paid for); $from / $to 'Y-m-d' (no $from = from the beginning, no $to = today).
- * Agents see the cheques, department payments and tax payments reports, limited to what they entered.
+ * Agents see the cheques and department payments reports, limited to what they entered.
  *
  * A table: ['title', 'columns' => [['key', 'label', 'type' => text|money|int|qty|date]], 'rows' =>
  * [[key => value, '_link' => url|null]], 'totals' => [key => value]|null, 'empty' => text].
@@ -48,7 +45,6 @@ class ReportService
         'department-payments' => ['title' => 'Department Payments Report', 'icon' => 'ri-hand-coin-line', 'agents' => true, 'noCompany' => true],
         'supplier-payments' => ['title' => 'Supplier Payments Report', 'icon' => 'ri-store-2-line', 'agents' => false, 'noCompany' => true],
         'bank-statements' => ['title' => 'Bank Statements', 'icon' => 'ri-file-list-3-line', 'agents' => false, 'noCompany' => false],
-        'tax-payments' => ['title' => 'Tax Payments', 'icon' => 'ri-percent-line', 'agents' => true, 'noCompany' => false],
     ];
 
     /** The filters as the user set them, for links to a detail page. */
@@ -73,7 +69,6 @@ class ReportService
             'department-payments' => $this->departmentPayments($user, $companyId, $from, $to),
             'supplier-payments' => $this->supplierPayments($companyId, $from, $to),
             'bank-statements' => $this->bankStatements($companyId, $from, $to),
-            'tax-payments' => $this->taxPayments($user, $companyId, $from, $to),
         };
 
         return $data + [
@@ -102,7 +97,7 @@ class ReportService
         $start = $from ?? '0001-01-01';
         $cheque = TransactionType::ChequeDeposit->value;
         [$pay, $goods] = [TransactionType::DepartmentPayment->value, TransactionType::GoodsPurchase->value];
-        $tax = TransactionType::Tax->value; // govt taxes paid for the department (Pay Tax)
+        $tax = TransactionType::Tax->value; // govt taxes once charged to a department (the old Pay Tax)
 
         $sums = Balances::forCompany(JournalLedgerEntry::posted()
             ->where('journal_ledger_entries.ledger_account', LedgerAccount::Department->value), $companyId)
@@ -445,63 +440,6 @@ class ReportService
                 'empty' => 'No bank accounts.',
             ]],
             'note' => 'Company banks and the admin cash in hand (which belongs to no company). Click an account for its statement.',
-        ];
-    }
-
-    // ── Tax payments ───────────────────────────────────────────────────────────────────
-
-    private function taxPayments(User $user, ?int $companyId, ?string $from, string $to): array
-    {
-        $payments = TaxPayment::query()->visibleTo($user)
-            ->with(['department', 'company', 'account.agent', 'tax', 'cheque', 'pendingRequest'])
-            ->tap(fn ($q) => $this->forCompany($q, $companyId))
-            ->tap(fn ($q) => $this->period($q, 'date', $from, $to))
-            ->orderBy('date')->orderBy('id')->get();
-
-        $sum = fn (Collection $c) => Money::add('0', ...$c->pluck('amount')->all());
-        $group = fn (Collection $by) => $by->map(fn (Collection $c, $name) => [
-            'name' => $name ?: '—', 'count' => $c->count(), 'amount' => $sum($c),
-        ])->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE)->values()->all();
-        $sumColumns = fn (string $label) => [
-            ['key' => 'name', 'label' => $label],
-            ['key' => 'count', 'label' => 'Taxes', 'type' => 'int'],
-            ['key' => 'amount', 'label' => 'Amount', 'type' => 'money'],
-        ];
-        $totals = ['name' => 'Total', 'count' => $payments->count(), 'amount' => $sum($payments)];
-        $byAgent = $payments->filter->isByAgent();
-
-        return [
-            'stats' => array_values(array_filter([
-                ['label' => 'Taxes paid', 'value' => $totals['amount'], 'icon' => 'ri-percent-line', 'color' => 'danger', 'hint' => $totals['count'].' '.str('entry')->plural($totals['count'])],
-                $user->isAdmin() && $byAgent->isNotEmpty() ? ['label' => "From agents' banks", 'value' => $sum($byAgent), 'icon' => 'ri-user-star-line', 'color' => 'warning', 'hint' => $byAgent->count().' '.str('entry')->plural($byAgent->count())] : null,
-            ])),
-            'sections' => [
-                ['title' => 'By department', 'columns' => $sumColumns('Department'), 'rows' => $group($payments->groupBy(fn ($p) => $p->department?->name)), 'totals' => $totals, 'empty' => 'No taxes in this period.'],
-                ['title' => 'By tax', 'columns' => $sumColumns('Tax'), 'rows' => $group($payments->groupBy(fn ($p) => $p->tax?->name)), 'totals' => $totals, 'empty' => 'No taxes in this period.'],
-                ['title' => 'All tax payments', 'columns' => [
-                    ['key' => 'date', 'label' => 'Date', 'type' => 'date'],
-                    ['key' => 'department', 'label' => 'Department'],
-                    ['key' => 'company', 'label' => 'Company'],
-                    ['key' => 'from', 'label' => 'Paid from'],
-                    ['key' => 'tax', 'label' => 'Tax'],
-                    ['key' => 'invoice', 'label' => 'Invoice no.'],
-                    ['key' => 'cheque', 'label' => 'Cheque'],
-                    ['key' => 'notes', 'label' => 'Notes'],
-                    ['key' => 'amount', 'label' => 'Amount', 'type' => 'money'],
-                ], 'rows' => $payments->map(fn (TaxPayment $p) => [
-                    'date' => $p->date,
-                    'department' => $p->department?->name,
-                    'company' => $p->company?->name,
-                    'from' => $p->isByAgent() && $user->isAdmin() ? $p->account->label() : $p->account?->shortLabel(),
-                    'tax' => $p->tax?->name,
-                    'invoice' => $p->invoice_number,
-                    'cheque' => $p->cheque ? '#'.$p->cheque->cheque_number : null,
-                    'notes' => $p->notes,
-                    'amount' => $p->amount,
-                    '_actions' => ['id' => $p->id, 'pending' => $p->pendingRequest?->action],
-                ])->all(), 'totals' => ['date' => 'Total', 'amount' => $totals['amount']], 'empty' => 'No taxes in this period.'],
-            ],
-            'note' => 'Each tax left the bank it was paid from and was charged to the department (it shows on the bank statement and the department ledger).',
         ];
     }
 

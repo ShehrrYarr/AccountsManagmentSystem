@@ -53,15 +53,14 @@ class AppServiceProvider extends ServiceProvider
             'unit' => \App\Models\Unit::class,
             'goods_head' => \App\Models\GoodsHead::class,
             'goods_item' => \App\Models\GoodsItem::class,
-            'tax_payment' => \App\Models\TaxPayment::class,
+            'cheque_tax' => \App\Models\ChequeTax::class,
         ]);
 
         Paginator::useBootstrapFive();
 
         Gate::define('admin', fn (User $user) => $user->isAdmin());
-        Gate::define('department', fn (User $user) => $user->isDepartment() && $user->department_id !== null);
 
         // Re-apply "active user" checks on every Livewire update request, not just page loads.
-        \Livewire\Livewire::addPersistentMiddleware([\App\Http\Middleware\EnsureUserIsActive::class, \App\Http\Middleware\RestrictDepartmentLogins::class]);
+        \Livewire\Livewire::addPersistentMiddleware([\App\Http\Middleware\EnsureUserIsActive::class]);
     }
 }

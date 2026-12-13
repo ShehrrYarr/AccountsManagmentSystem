@@ -1,7 +1,7 @@
 <?php
 
 /**
- * Every supplier payment and department tax payment (Pay Tax) one tax was paid on (from the posted journal lines), with the total.
+ * Every supplier payment one tax was paid on (from the posted journal lines), with the total.
  *     <livewire:taxes.payments :tax-id="$tax->id" />
  */
 
