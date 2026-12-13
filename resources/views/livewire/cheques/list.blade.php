@@ -4,7 +4,7 @@
  * Government cheque register (every cheque is already deposited): live filters, summary tiles,
  * pagination. Embeddable on a company or department page via the locked ids.
  *
- * Each row is the cheque's bill: date, department, cheque no., then the rate amount, GST, their
+ * Each row is the cheque's bill: date, department, company, cheque no., then the rate amount, GST, their
  * total and one column per tax (from the Taxes list; "+ Tax" adds one). Those figures are typed
  * right in the cells by the admin or an agent and are a record only (no balances change).
  * Clicking a row opens a pop-up next to it with every other detail and the Edit / Delete buttons.
@@ -266,6 +266,7 @@ $clearFilters = function () {
                         <tr>
                             <x-sort-th field="date" :sort="$sortField" :dir="$sortDir">Date</x-sort-th>
                             @unless ($departmentId)<th>Department</th>@endunless
+                            @unless ($companyId)<th>Company</th>@endunless
                             <x-sort-th field="cheque_number" :sort="$sortField" :dir="$sortDir">Cheque #</x-sort-th>
                             <th class="money">Rate amount</th>
                             <th class="money">GST</th>
@@ -291,6 +292,9 @@ $clearFilters = function () {
                                 @unless ($departmentId)
                                     <td class="ams-cut" title="{{ $c->department->name }}">{{ $c->department->name }}</td>
                                 @endunless
+                                @unless ($companyId)
+                                    <td class="ams-cut" title="{{ $c->company->name }}">{{ $c->company->name }}</td>
+                                @endunless
                                 <td>
                                     <span class="fw-semibold">#{{ $c->cheque_number }}</span>
                                     @if ($pending)<i class="ri-time-line text-warning ms-1" title="{{ ucfirst($pending->action) }} waiting for the admin"></i>@endif
@@ -308,13 +312,13 @@ $clearFilters = function () {
                                 <td class="text-end text-muted"><i class="ri-more-2-fill" title="Details"></i></td>
                             </tr>
                         @empty
-                            <x-empty-row :colspan="7 + $this->taxColumns->count()" icon="ri-bank-card-line" message="No cheques match these filters." />
+                            <x-empty-row :colspan="6 + ($departmentId ? 0 : 1) + ($companyId ? 0 : 1) + $this->taxColumns->count()" icon="ri-bank-card-line" message="No cheques match these filters." />
                         @endforelse
                     </tbody>
                     @if ($this->cheques->total())
                         <tfoot class="table-light fw-semibold">
                             <tr>
-                                <td colspan="{{ $departmentId ? 2 : 3 }}">Total ({{ $this->cheques->total() }} {{ str('cheque')->plural($this->cheques->total()) }})</td>
+                                <td colspan="{{ 2 + ($departmentId ? 0 : 1) + ($companyId ? 0 : 1) }}">Total ({{ $this->cheques->total() }} {{ str('cheque')->plural($this->cheques->total()) }})</td>
                                 <td class="money">{{ number_format((float) $this->billTotals['rate'], 2) }}</td>
                                 <td class="money">{{ number_format((float) $this->billTotals['gst'], 2) }}</td>
                                 <td class="money">{{ number_format((float) $this->billTotals['total'], 2) }}</td>

@@ -68,10 +68,11 @@
 
 /* Govt cheque bill table: rate / GST / tax cells typed in place, rows open a details pop-up. */
 .ams-bill .ams-bill-row { cursor: pointer; }
+.ams-bill .ams-cut { max-width: 130px; }
 .ams-bill td.ams-cell { padding: 0 .25rem; }
 .ams-cell-input {
-    width: 100%; min-width: 86px; border: 1px solid transparent; border-radius: 4px; background: transparent;
-    padding: .22rem .35rem; text-align: right; font-variant-numeric: tabular-nums; color: inherit; font-size: 13px;
+    width: 100%; min-width: 78px; border: 1px solid transparent; border-radius: 4px; background: transparent;
+    padding: .22rem .2rem; text-align: right; font-variant-numeric: tabular-nums; color: inherit; font-size: 12.5px;
 }
 .ams-bill-row:hover .ams-cell-input { border-color: var(--bs-border-color); background: var(--bs-body-bg); }
 .ams-cell-input:focus { outline: 0; border-color: var(--bs-primary); background: var(--bs-body-bg); box-shadow: 0 0 0 .15rem rgba(var(--bs-primary-rgb), .2); }

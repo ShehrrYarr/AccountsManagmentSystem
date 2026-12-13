@@ -76,7 +76,7 @@ class TaxesTest extends TestCase
     {
         $c = $this->cheque(['amount' => '108000']);
         $before = $this->balances();
-        $this->get('/cheques')->assertOk()->assertSee('Rate amount')->assertSee('GST')->assertSee('Tax A')->assertSee('Tax B')->assertSee('Add a tax column');
+        $this->get('/cheques')->assertOk()->assertSeeInOrder(['Date', 'Department', 'Company', 'Cheque #', 'Rate amount', 'GST', 'Total'])->assertSee('Al-Noor Traders')->assertSee('Rate amount')->assertSee('GST')->assertSee('Tax A')->assertSee('Tax B')->assertSee('Add a tax column');
 
         Volt::test('cheques.list')
             ->call('setFigure', $c->id, 'rate_amount', '100,000')
