@@ -57,6 +57,15 @@
 .ams-loading { opacity: .55; transition: opacity .15s; pointer-events: none; }
 .ams-desc-cell { max-width: 320px; }
 
+/* Compact tables (govt cheques): one line per row, tight padding, long names cut with "…" (full text on hover). */
+.ams-compact { font-size: 13px; }
+.ams-compact > :not(caption) > * > * { padding: .3rem .5rem; white-space: nowrap; }
+.ams-compact thead th { font-size: 12px; }
+.ams-compact .ams-cut { max-width: 170px; overflow: hidden; text-overflow: ellipsis; }
+.ams-compact .ams-cut a { color: inherit; }
+.ams-compact .icon-btn-sm { width: 26px; height: 26px; font-size: 14px; }
+.ams-compact .badge { font-size: 11px; }
+
 /* Phones: tables fold secondary columns into the first cell, so let text wrap there. */
 @media (max-width: 767.98px) {
     .ams-desc-cell { max-width: none; min-width: 180px; }

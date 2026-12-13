@@ -179,55 +179,57 @@ $clearFilters = function () {
 
         <div class="card-body p-0">
             <div class="table-responsive" wire:loading.class="ams-loading" wire:target="search,filterCompany,filterDepartment,filterReceiver,from,to,sortBy,gotoPage,nextPage,previousPage,perPage">
-                <table class="table table-hover align-middle mb-0 ams-table">
+                {{-- Compact: one line per cheque; the details (cheque date, branch, slip, charges) are in tooltips. --}}
+                <table class="table table-sm table-hover align-middle mb-0 ams-table ams-compact">
                     <thead class="table-light">
                         <tr>
-                            <x-sort-th field="cheque_number" :sort="$sortField" :dir="$sortDir">Cheque #</x-sort-th>
-                            <th class="d-none d-md-table-cell">Department → Company</th>
-                            <th class="d-none d-lg-table-cell">Deposited into</th>
                             <x-sort-th field="date" :sort="$sortField" :dir="$sortDir" class="d-none d-md-table-cell">Date</x-sort-th>
+                            <x-sort-th field="cheque_number" :sort="$sortField" :dir="$sortDir">Cheque #</x-sort-th>
+                            @unless ($departmentId)<th class="d-none d-md-table-cell">Department</th>@endunless
+                            @unless ($companyId)<th class="d-none d-md-table-cell">Company</th>@endunless
+                            <th class="d-none d-lg-table-cell">Deposited into</th>
+                            @if ($this->isAdmin)<th class="d-none d-xl-table-cell">Received by</th>@endif
                             <x-sort-th field="amount" :sort="$sortField" :dir="$sortDir" class="money d-none d-md-table-cell">Amount</x-sort-th>
                             <th class="text-end">Actions</th>
                         </tr>
                     </thead>
                     <tbody>
                         @forelse ($this->cheques as $c)
+                            @php($chequeInfo = collect(['Cheque date '.$c->cheque_date->format('d M Y'), $c->issuing_branch ? 'Branch '.$c->issuing_branch : $c->issuing_bank])->filter()->implode(' · '))
                             <tr wire:key="cheque-{{ $c->id }}">
-                                <td>
-                                    <div class="fw-semibold">#{{ $c->cheque_number }}</div>
-                                    @if ($c->issuing_branch || $c->issuing_bank)
-                                        <div class="fs-12 text-muted">{{ $c->issuing_branch ? 'Branch '.$c->issuing_branch : $c->issuing_bank }}</div>
-                                    @endif
-                                    <div class="fs-11 text-muted">Cheque date {{ $c->cheque_date->format('d M Y') }}</div>
+                                <td class="d-none d-md-table-cell">{{ $c->date->format('d M Y') }}</td>
+                                <td class="ams-wrap-sm">
+                                    <span class="fw-semibold" title="{{ $chequeInfo }}">#{{ $c->cheque_number }}</span>
                                     {{-- Phones: the other columns folded into this cell --}}
-                                    <div class="d-md-none mt-1 fs-13">
+                                    <div class="d-md-none fs-12">
                                         <div class="fw-medium">{{ $c->department->name }}</div>
                                         <div class="text-muted">{{ $c->company->name }} → {{ $c->depositAccount?->shortLabel() }}</div>
                                         <div><span class="fw-semibold">{{ money($c->amount) }}</span> · {{ $c->date->format('d M Y') }}</div>
                                     </div>
                                 </td>
-                                <td class="d-none d-md-table-cell">
-                                    @if ($this->isAdmin)
-                                        <a href="{{ route('departments.show', $c->department_id) }}" class="text-body fw-medium">{{ $c->department->name }}</a>
-                                        <div class="fs-12"><a href="{{ route('companies.show', $c->company_id) }}" class="text-muted">{{ $c->company->name }}</a></div>
-                                    @else
-                                        <div class="fw-medium">{{ $c->department->name }}</div>
-                                        <div class="fs-12 text-muted">{{ $c->company->name }}</div>
-                                    @endif
-                                </td>
-                                <td class="fs-13 d-none d-lg-table-cell">
-                                    {{ $c->depositAccount?->shortLabel() }}
-                                    @if ($c->deposit_reference)<div class="fs-12 text-muted">Slip {{ $c->deposit_reference }}</div>@endif
-                                </td>
-                                <td class="fs-13 d-none d-md-table-cell text-nowrap">
-                                    {{ $c->date->format('d M Y') }}
-                                    @if ($this->isAdmin)
-                                        <div class="fs-12 text-muted" title="Received by"><i class="ri-user-line"></i> {{ $c->receiver?->name ?? '—' }}</div>
-                                    @endif
-                                </td>
+                                @unless ($departmentId)
+                                    <td class="d-none d-md-table-cell ams-cut" title="{{ $c->department->name }}">
+                                        @if ($this->isAdmin)
+                                            <a href="{{ route('departments.show', $c->department_id) }}" class="text-body">{{ $c->department->name }}</a>
+                                        @else
+                                            {{ $c->department->name }}
+                                        @endif
+                                    </td>
+                                @endunless
+                                @unless ($companyId)
+                                    <td class="d-none d-md-table-cell ams-cut" title="{{ $c->company->name }}">
+                                        @if ($this->isAdmin)
+                                            <a href="{{ route('companies.show', $c->company_id) }}" class="text-body">{{ $c->company->name }}</a>
+                                        @else
+                                            {{ $c->company->name }}
+                                        @endif
+                                    </td>
+                                @endunless
+                                <td class="d-none d-lg-table-cell ams-cut" title="{{ $c->deposit_reference ? 'Slip '.$c->deposit_reference : '' }}">{{ $c->depositAccount?->shortLabel() }}</td>
+                                @if ($this->isAdmin)<td class="d-none d-xl-table-cell ams-cut text-muted">{{ $c->receiver?->name ?? '—' }}</td>@endif
                                 <td class="money d-none d-md-table-cell">
                                     <span class="fw-semibold">{{ money($c->amount) }}</span>
-                                    @if (Money::isPositive($c->bank_charges))<div class="fs-11 text-muted">charges {{ money($c->bank_charges) }}</div>@endif
+                                    @if (Money::isPositive($c->bank_charges))<i class="ri-scissors-cut-line text-muted ms-1" title="Bank charges {{ money($c->bank_charges) }}"></i>@endif
                                 </td>
                                 <td class="text-end text-nowrap">
                                     @php($pending = $c->pendingRequest)
@@ -261,7 +263,7 @@ $clearFilters = function () {
                                 </td>
                             </tr>
                         @empty
-                            <x-empty-row :colspan="6" icon="ri-bank-card-line" message="No cheques match these filters." />
+                            <x-empty-row :colspan="8" icon="ri-bank-card-line" message="No cheques match these filters." />
                         @endforelse
                     </tbody>
                 </table>
