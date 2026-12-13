@@ -2,7 +2,7 @@
 
 /**
  * Taxes: the govt taxes paid on supplier payments (with how much was paid on each; filter by period and
- * company), and the tax columns of the Govt Cheques table (one column per tax that is turned on). Add, rename, turn off; a tax that was never used can be deleted.
+ * company), and the names the Govt Cheques table's "+ Tax" picks its columns from. Add, rename, turn off; a tax that was never used can be deleted.
  */
 
 use App\Livewire\Concerns\InteractsWithUi;
@@ -140,7 +140,7 @@ $delete = function (int $id) {
                                 </td>
                             </tr>
                         @empty
-                            <x-empty-row :colspan="4" icon="ri-percent-line" message="No taxes yet. Add one here, with + Tax on Govt Cheques, or with + New tax on Pay Supplier." />
+                            <x-empty-row :colspan="4" icon="ri-percent-line" message="No taxes yet. Add one here or with + New tax on Pay Supplier; then pick it with + Tax on Govt Cheques." />
                         @endforelse
                     </tbody>
                 </table>

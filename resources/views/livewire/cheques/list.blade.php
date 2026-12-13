@@ -5,7 +5,7 @@
  * pagination. Embeddable on a company or department page via the locked ids.
  *
  * Each row is the cheque's bill: date, department, company, cheque no., then the rate amount, GST, their
- * total and one column per tax (from the Taxes list; "+ Tax" adds one), then the cheque amount and
+ * total and one column per tax ("+ Tax" picks one from the Taxes list, × takes an empty one off), then the cheque amount and
  * the balance (cheque amount − total + all its taxes). Rate, GST and taxes are typed right in the cells by the admin or an agent and are a record only (no balances change).
  * Clicking a row opens a pop-up next to it with every other detail and the Edit / Delete buttons.
  *
@@ -21,7 +21,6 @@ use App\Models\Tax;
 use App\Models\User;
 use App\Services\ChequeApprovalService;
 use App\Services\ChequeBillService;
-use App\Services\DirectoryService;
 use App\Services\ChequeService;
 use App\Support\Money;
 use App\Support\Options;
@@ -96,8 +95,9 @@ $summary = computed(function () {
     ];
 });
 
-// One column per tax that is turned on.
-$taxColumns = computed(fn () => Tax::active()->orderBy('name')->get());
+// The tax columns, and the taxes "+ Tax" can still add (from the Taxes list).
+$taxColumns = computed(fn () => Tax::chequeColumns()->orderBy('name')->get());
+$taxChoices = computed(fn () => Tax::active()->where('on_cheques', false)->orderBy('name')->get());
 
 // Totals of the bill columns over the whole filtered list (every page).
 $billTotals = computed(function () {
@@ -136,24 +136,22 @@ $setTax = function (int $id, int $taxId, ?string $value = null) {
     }
 };
 
-// "+ Tax": a new tax column (admin). A tax that exists but is turned off is turned back on.
-$addTax = function (string $name) {
-    abort_unless($this->isAdmin, 403);
-    $name = trim($name);
-    if ($name === '' || mb_strlen($name) > 100) {
-        $this->toast('error', 'Type a tax name (up to 100 letters).');
-
-        return;
+// "+ Tax": a tax from the Taxes list becomes a column (admin or agent; shared by everyone).
+$addTaxColumn = function (int $taxId) {
+    $tax = Tax::findOrFail($taxId);
+    if ($this->attempt(fn () => app(ChequeBillService::class)->addColumn($tax)) !== false) {
+        unset($this->taxColumns, $this->taxChoices);
+        $this->toast('success', "{$tax->name} added as a column.");
     }
-    $existing = Tax::query()->whereRaw('LOWER(name) = ?', [mb_strtolower($name)])->first();
-    if ($existing?->is_active) {
-        $this->toast('error', "{$existing->name} is already a column.");
+};
 
-        return;
+// ×: take a tax column off (only while no cheque has an amount in it).
+$removeTaxColumn = function (int $taxId) {
+    $tax = Tax::findOrFail($taxId);
+    if ($this->attempt(fn () => app(ChequeBillService::class)->removeColumn($tax)) !== false) {
+        unset($this->taxColumns, $this->taxChoices);
+        $this->toast('success', "{$tax->name} column removed.");
     }
-    app(DirectoryService::class)->saveTax($existing, ['name' => $existing->name ?? $name, 'is_active' => true]);
-    unset($this->taxColumns);
-    $this->toast('success', ($existing ? "{$existing->name} turned back on" : "{$name} added").' as a column.');
 };
 
 $companyOptions = computed(fn () => Options::companies());
@@ -277,15 +275,28 @@ $clearFilters = function () {
                             <th class="money">GST</th>
                             <th class="money">Total</th>
                             @foreach ($this->taxColumns as $tax)
-                                <th class="money" wire:key="tax-head-{{ $tax->id }}">{{ $tax->name }}</th>
+                                <th class="money ams-tax-head" wire:key="tax-head-{{ $tax->id }}">
+                                    {{ $tax->name }}
+                                    <button type="button" class="ams-tax-remove" title="Remove the {{ $tax->name }} column" aria-label="Remove the {{ $tax->name }} column" data-no-busy
+                                        x-on:click="amsConfirm(@js('Remove the '.$tax->name.' column? It can only be removed while no cheque has an amount in it.'), 'Remove').then(ok => ok && $wire.removeTaxColumn({{ $tax->id }}))"><i class="ri-close-line"></i></button>
+                                </th>
                             @endforeach
                             <th class="money">Cheque amount</th>
                             <th class="money" title="Cheque amount − Total + all the taxes">Balance</th>
                             <th class="text-end" style="width:1%">
-                                @if ($this->isAdmin)
-                                    <button type="button" class="btn btn-sm btn-light-primary py-0 px-2 text-nowrap" data-no-busy title="Add a tax column"
-                                        x-on:click="Swal.fire({ title: 'New tax column', input: 'text', inputPlaceholder: 'e.g. Income Tax', showCancelButton: true, confirmButtonText: 'Add', customClass: { confirmButton: 'btn btn-primary me-2', cancelButton: 'btn btn-light' }, buttonsStyling: false, inputValidator: v => ! v.trim() && 'Type the tax name' }).then(r => r.isConfirmed && $wire.addTax(r.value))"><i class="ri-add-line"></i> Tax</button>
-                                @endif
+                                {{-- "+ Tax": pick a tax from the Taxes list to show as a column. --}}
+                                <div class="dropdown">
+                                    <button type="button" class="btn btn-sm btn-light-primary py-0 px-2 text-nowrap" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false" title="Add a tax column" data-no-busy><i class="ri-add-line"></i> Tax</button>
+                                    <ul class="dropdown-menu dropdown-menu-end shadow fs-13" style="max-height:300px; overflow-y:auto">
+                                        @forelse ($this->taxChoices as $choice)
+                                            <li wire:key="tax-choice-{{ $choice->id }}"><button type="button" class="dropdown-item" wire:click="addTaxColumn({{ $choice->id }})">{{ $choice->name }}</button></li>
+                                        @empty
+                                            <li class="px-3 py-2 text-muted text-wrap" style="width:220px">Every tax in the Taxes list is already a column.
+                                                @if ($this->isAdmin)<a href="{{ route('taxes.index') }}">Add a tax name</a> first.@else Ask the admin to add a tax name.@endif
+                                            </li>
+                                        @endforelse
+                                    </ul>
+                                </div>
                             </th>
                         </tr>
                     </thead>

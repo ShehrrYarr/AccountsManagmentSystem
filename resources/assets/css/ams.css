@@ -77,6 +77,11 @@
 .ams-bill-row:hover .ams-cell-input { border-color: var(--bs-border-color); background: var(--bs-body-bg); }
 .ams-cell-input:focus { outline: 0; border-color: var(--bs-primary); background: var(--bs-body-bg); box-shadow: 0 0 0 .15rem rgba(var(--bs-primary-rgb), .2); }
 .ams-bill tfoot td { white-space: nowrap; }
+.ams-bill .ams-tax-remove {
+    border: 0; background: none; padding: 0 0 0 .15rem; line-height: 1; color: var(--bs-secondary-color); opacity: .35; vertical-align: middle;
+}
+.ams-bill .ams-tax-head:hover .ams-tax-remove, .ams-bill .ams-tax-remove:focus { opacity: 1; }
+.ams-bill .ams-tax-remove:hover { color: var(--bs-danger); }
 
 .ams-popover { position: fixed; z-index: 1060; width: 380px; max-width: calc(100vw - 16px); margin: 0; }
 .ams-popover::before {

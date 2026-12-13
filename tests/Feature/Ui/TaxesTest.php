@@ -43,8 +43,8 @@ class TaxesTest extends TestCase
         $this->setUpLedger();
         $this->fundBank('1500000');
         app(DealService::class)->saveOpening(null, ['account_id' => $this->cash->id, 'amount' => '40000', 'date' => now()->subMonth()->toDateString()]);
-        $this->a = Tax::create(['name' => 'Tax A']);
-        $this->b = Tax::create(['name' => 'Tax B']);
+        $this->a = Tax::create(['name' => 'Tax A', 'is_active' => true, 'on_cheques' => true]);
+        $this->b = Tax::create(['name' => 'Tax B', 'is_active' => true, 'on_cheques' => true]);
     }
 
     protected function tearDown(): void
@@ -134,28 +134,40 @@ class TaxesTest extends TestCase
             ->call('setTax', $c->id, $this->a->id, '10')->assertHasErrors();
     }
 
-    public function test_plus_tax_adds_a_column(): void
+    public function test_plus_tax_picks_a_column_from_the_taxes_list(): void
     {
         $c = $this->cheque();
+        $stamp = Tax::create(['name' => 'Stamp Duty', 'is_active' => true]);       // in the Taxes list, not a column yet
+        $off = Tax::create(['name' => 'Old Levy', 'is_active' => false]);
 
-        Volt::test('cheques.list')->call('addTax', 'Stamp Duty')->assertSee('Stamp Duty');
-        $stamp = Tax::where('name', 'Stamp Duty')->firstOrFail();
-        $this->assertTrue($stamp->is_active);
+        // "+ Tax" lists the taxes that aren't columns yet (turned-off ones are left out).
+        Volt::test('cheques.list')->assertSeeInOrder(['Tax A', 'Tax B', 'Cheque amount', 'Stamp Duty'])->assertDontSee('Old Levy');
+        $this->expectsBusinessRule(fn () => app(\App\Services\ChequeBillService::class)->setTax($c, $stamp, '10', $this->admin), 'not a column');
 
-        Volt::test('cheques.list')->call('addTax', 'stamp duty');
-        $this->assertSame(1, Tax::where('name', 'like', 'stamp duty')->count(), 'no duplicates');
+        Volt::test('cheques.list')->call('addTaxColumn', $stamp->id)->assertHasNoErrors()
+            ->assertSeeInOrder(['Stamp Duty', 'Tax A', 'Tax B', 'Cheque amount'])
+            ->assertSee('Every tax in the Taxes list is already a column');
+        $this->assertTrue($stamp->fresh()->on_cheques);
+        Volt::test('cheques.list')->call('addTaxColumn', $stamp->id)->assertHasErrors();  // already one
+        Volt::test('cheques.list')->call('addTaxColumn', $off->id)->assertHasErrors();    // turned off
+        $this->assertFalse($off->fresh()->on_cheques);
 
-        // A turned-off tax comes back on.
-        $this->a->update(['is_active' => false]);
-        Volt::test('cheques.list')->call('addTax', 'Tax A')->assertSee('Tax A');
-        $this->assertTrue($this->a->fresh()->is_active);
+        // × only while no cheque has an amount in it.
+        app(\App\Services\ChequeBillService::class)->setTax($c, $stamp->refresh(), '10', $this->admin);
+        Volt::test('cheques.list')->call('removeTaxColumn', $stamp->id)->assertHasErrors();
+        $this->assertTrue($stamp->fresh()->on_cheques);
+        app(\App\Services\ChequeBillService::class)->setTax($c, $stamp, '', $this->admin);
+        Volt::test('cheques.list')->call('removeTaxColumn', $stamp->id)->assertHasNoErrors()
+            ->assertDontSee('Remove the Stamp Duty column');
+        $this->assertFalse($stamp->fresh()->on_cheques);
+        $this->assertNotNull($stamp->fresh(), 'still in the Taxes list');
 
         // A tax never used is deleted; one used on a cheque can only be turned off.
         Volt::test('taxes.manage')->call('delete', $this->b->id);
         $this->assertNull($this->b->fresh());
-        app(\App\Services\ChequeBillService::class)->setTax($c, $stamp, '10', $this->admin);
-        Volt::test('taxes.manage')->call('delete', $stamp->id);
-        $this->assertFalse($stamp->fresh()->is_active);
+        app(\App\Services\ChequeBillService::class)->setTax($c, $this->a, '10', $this->admin);
+        Volt::test('taxes.manage')->call('delete', $this->a->id);
+        $this->assertFalse($this->a->fresh()->is_active);
     }
 
     public function test_agents_type_on_their_own_cheques_only(): void
@@ -166,13 +178,18 @@ class TaxesTest extends TestCase
         $other = $this->cheque();
         $this->actingAs($agent);
 
-        Volt::test('cheques.list')->assertDontSee('Add a tax column')
+        Volt::test('cheques.list')->assertSee('Add a tax column')
             ->call('setFigure', $mine->id, 'rate_amount', '900')->assertHasNoErrors()
             ->call('setTax', $mine->id, $this->a->id, '45')->assertHasNoErrors();
         $this->assertSame('900.00', $mine->fresh()->rate_amount);
         $this->assertSame('45.00', ChequeTax::firstOrFail()->amount);
 
-        Volt::test('cheques.list')->call('addTax', 'Agent tax')->assertForbidden();
+        // Agents add and remove tax columns too (shared with everyone).
+        $levy = Tax::create(['name' => 'Agent Levy', 'is_active' => true]);
+        Volt::test('cheques.list')->assertSee('Agent Levy')->call('addTaxColumn', $levy->id)->assertHasNoErrors();
+        $this->assertTrue($levy->fresh()->on_cheques);
+        Volt::test('cheques.list')->call('removeTaxColumn', $this->a->id)->assertHasErrors(); // the agent's 45 is in it
+        Volt::test('cheques.list')->assertSee('Ask the admin to add a tax name')->call('removeTaxColumn', $levy->id)->assertHasNoErrors();
         Volt::test('cheques.list')->call('setFigure', $other->id, 'rate_amount', '1')->assertNotFound();
         $this->assertNull($other->fresh()->rate_amount, "not the admin's cheque");
     }
